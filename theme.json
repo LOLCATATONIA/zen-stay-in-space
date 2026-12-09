@@ -5,18 +5,28 @@
   "author": "LOLCATATONIA",
   "version": "1.0.0",
   "homepage": "https://github.com/LOLCATATONIA/zen-stay-in-space",
-  "tags": ["spaces", "workspace", "tabs", "folders"],
+  "tags": [
+    "spaces",
+    "workspace",
+    "tabs",
+    "folders"
+  ],
   "readme": "https://raw.githubusercontent.com/LOLCATATONIA/zen-stay-in-space/main/README.md",
   "createdAt": "2026-12-09",
   "updatedAt": "2026-12-09",
-  "fork": ["zen"],
+  "fork": [
+    "zen"
+  ],
+  "ai": "yes",
   "supportsUnload": true,
   "style": {
     "chrome": "chrome.css"
   },
   "scripts": {
     "stay-in-space.uc.mjs": {
-      "include": ["chrome://browser/content/browser.xhtml"]
+      "include": [
+        "chrome://browser/content/browser.xhtml"
+      ]
     }
   }
 }
