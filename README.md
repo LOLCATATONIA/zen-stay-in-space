@@ -32,6 +32,10 @@ Stay in Space hooks into Zen's own code. When it starts, it checks that everythi
 
 This has also been proposed for Zen itself in [zen-browser/desktop#17135](https://github.com/zen-browser/desktop/pull/17135). If Zen ever includes it, the mod switches Zen's own option on instead.
 
+## Made with AI
+
+Stay in Space was made with AI: the code was written by AI, then reviewed and tested on Zen and Sine before release. Its `theme.json` says so too.
+
 ## License
 
 [MPL-2.0](LICENSE), like Zen, as part of the code comes from Zen.
