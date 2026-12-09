@@ -1,0 +1,22 @@
+{
+  "id": "stay-in-space",
+  "name": "Stay in Space",
+  "description": "Moving tabs or a folder you aren't viewing to another space keeps you in the current one. Moving the tab you're viewing still takes you along.",
+  "author": "LOLCATATONIA",
+  "version": "1.0.0",
+  "homepage": "https://github.com/LOLCATATONIA/zen-stay-in-space",
+  "tags": ["spaces", "workspace", "tabs", "folders"],
+  "readme": "https://raw.githubusercontent.com/LOLCATATONIA/zen-stay-in-space/main/README.md",
+  "createdAt": "2026-12-09",
+  "updatedAt": "2026-12-09",
+  "fork": ["zen"],
+  "supportsUnload": true,
+  "style": {
+    "chrome": "chrome.css"
+  },
+  "scripts": {
+    "stay-in-space.uc.mjs": {
+      "include": ["chrome://browser/content/browser.xhtml"]
+    }
+  }
+}
