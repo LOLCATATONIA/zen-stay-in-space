@@ -11,9 +11,11 @@ With Stay in Space:
 - **Moving tabs you aren't viewing** keeps you where you are.
 - **Moving the tab you're viewing** still takes you along, as before.
 
-It covers the spaces under **Move Tab** in the tab menu (one tab or several) and **Change Space** in the folder menu, including subfolders. A folder you move without switching goes to the top of the other space's pinned tabs.
+It covers the spaces under **Move Tab** in the tab menu and **Change Space** in the folder menu, including subfolders. A folder you move without switching goes to the top of the other space's pinned tabs.
 
 "The tab you're viewing" includes the tab an open Glance belongs to and both halves of a split view. Essentials stay in every space, so they don't count.
+
+When you select several tabs, Zen always includes the one you're viewing, so moving them takes you along. You stay only if you're viewing an Essential.
 
 Dragging tabs onto space icons isn't changed.
 
@@ -23,6 +25,8 @@ Dragging tabs onto space icons isn't changed.
 2. In Zen, open **Settings → Sine Mods**.
 3. Scroll down past the list of mods to **or, add your own locally from a GitHub repo**. Click the gear icon to the right of the box there (**Open settings**), and turn on **Enable installing JS from unofficial sources**. Stay in Space is a script, and Sine only runs scripts from mods in its marketplace unless this is on. Read the code first if you like: it's one file, [`stay-in-space.uc.mjs`](stay-in-space.uc.mjs).
 4. Close the settings, paste `https://github.com/LOLCATATONIA/zen-stay-in-space` into that box, and click **Install**. The mod starts right away, without a restart.
+
+If you installed it before turning on the setting in step 3, Sine lists it as enabled but doesn't run it. Restart Zen and it starts.
 
 To turn it off, use its switch in the list of installed mods.
 
