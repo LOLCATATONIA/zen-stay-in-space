@@ -2,6 +2,8 @@
 
 A [Sine](https://github.com/CosmoCreeper/Sine) mod for [Zen Browser](https://zen-browser.app).
 
+![The Move Tab menu open on a tab you aren't viewing, with the caption: Move tabs you aren't viewing to another space, and stay right where you are.](https://raw.githubusercontent.com/LOLCATATONIA/zen-stay-in-space/main/images/preview.png)
+
 When you move tabs or a folder to another space from their right-click menu, Zen switches you to that space. That gets in the way when you're tidying up a messy space and sending tabs off one by one.
 
 With Stay in Space:
@@ -9,7 +11,7 @@ With Stay in Space:
 - **Moving tabs you aren't viewing** keeps you where you are.
 - **Moving the tab you're viewing** still takes you along, as before.
 
-It covers **Move to space** in the tab menu (one tab or several) and **Change space** in the folder menu, including subfolders. A folder you move without switching goes to the top of the other space's pinned tabs.
+It covers the spaces under **Move Tab** in the tab menu (one tab or several) and **Change Space** in the folder menu, including subfolders. A folder you move without switching goes to the top of the other space's pinned tabs.
 
 "The tab you're viewing" includes the tab an open Glance belongs to and both halves of a split view. Essentials stay in every space, so they don't count.
 

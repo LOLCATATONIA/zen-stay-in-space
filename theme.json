@@ -5,6 +5,7 @@
   "author": "LOLCATATONIA",
   "version": "1.0.0",
   "homepage": "https://github.com/LOLCATATONIA/zen-stay-in-space",
+  "image": "https://raw.githubusercontent.com/LOLCATATONIA/zen-stay-in-space/main/images/preview.png",
   "tags": [
     "spaces",
     "workspace",
@@ -13,7 +14,7 @@
   ],
   "readme": "https://raw.githubusercontent.com/LOLCATATONIA/zen-stay-in-space/main/README.md",
   "createdAt": "2026-12-09",
-  "updatedAt": "2026-12-09",
+  "updatedAt": "2026-12-11",
   "fork": [
     "zen"
   ],
