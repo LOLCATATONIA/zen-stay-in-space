@@ -21,8 +21,8 @@ Dragging tabs onto space icons isn't changed.
 
 1. Install [Sine](https://github.com/CosmoCreeper/Sine#installation), if you don't have it.
 2. In Zen, open **Settings → Sine Mods**.
-3. Turn on **Enable installing JS from unofficial sources**. Stay in Space is a script, and Sine only runs scripts from mods in its marketplace unless this is on. Read the code first if you like: it's one file, [`stay-in-space.uc.mjs`](stay-in-space.uc.mjs).
-4. Paste `https://github.com/LOLCATATONIA/zen-stay-in-space` into the box for adding a mod from a GitHub repo, and click **Install**.
+3. Scroll down past the list of mods to **or, add your own locally from a GitHub repo**. Click the gear icon to the right of the box there (**Open settings**), and turn on **Enable installing JS from unofficial sources**. Stay in Space is a script, and Sine only runs scripts from mods in its marketplace unless this is on. Read the code first if you like: it's one file, [`stay-in-space.uc.mjs`](stay-in-space.uc.mjs).
+4. Close the settings, paste `https://github.com/LOLCATATONIA/zen-stay-in-space` into that box, and click **Install**. The mod starts right away, without a restart.
 
 To turn it off, use its switch in the list of installed mods.
 
