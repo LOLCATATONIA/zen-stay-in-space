@@ -1,0 +1,8 @@
+[
+  {
+    "type": "checkbox",
+    "property": "stay-in-space.ctrl-click-picks",
+    "label": "Ctrl+click (Cmd+click on macOS) and Shift+click select tabs without the one you're viewing",
+    "defaultValue": true
+  }
+]

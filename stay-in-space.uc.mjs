@@ -4,15 +4,22 @@
 
 // Stay in Space: moving tabs or a folder you aren't viewing to another space
 // keeps you in the current one. Moving the tab you're viewing still takes
-// you along.
+// you along, and it stays the tab in view.
 //
 // The mod wraps two of Zen's own functions in each browser window:
-// gZenWorkspaces.changeTabWorkspace (the tab menu's "Move to space") and
+// gZenWorkspaces.changeTabWorkspace (the tab menu's "Move Tab") and
 // gZenFolders.changeFolderToSpace, only when called from the folder menu's
-// "Change space". Anything it doesn't recognise is passed to Zen unchanged.
+// "Change Space". Anything it doesn't recognise is passed to Zen unchanged.
+//
+// It also lets you select tabs without viewing them ("picks", see
+// installPicks below): Ctrl+click (Cmd+click on macOS), Shift+click or the
+// tab menu's "Select Tab". Right-clicking a selected tab opens a menu that
+// acts on all of them, such as moving them to another space.
 
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
+// Tests check this to be sure they run the code they were written for.
+const BUILD = "2.0.0-picks.2";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -33,6 +40,26 @@ export function shouldFollow(win, tabs) {
   );
 }
 
+/**
+ * Moves the tabs to the space and switches to it, as Zen's own "Move Tab"
+ * does, except that the tab in view stays in view. Zen shows the last of the
+ * moved tabs instead, which is another tab when several move together.
+ */
+async function moveAndFollow(win, tabs, workspaceID) {
+  const { gBrowser, gZenWorkspaces, gZenGlanceManager } = win;
+  const parentOf = tab => gZenGlanceManager.getTabOrGlanceParent(tab);
+  const viewed = parentOf(gBrowser.selectedTab);
+  // Zen reverses this list in place for some layouts, so give it a copy.
+  gZenWorkspaces.moveTabsToWorkspace([...tabs], workspaceID);
+  gZenWorkspaces.lastSelectedWorkspaceTabs[workspaceID] =
+    viewed.getAttribute("zen-workspace-id") === workspaceID
+      ? viewed
+      : parentOf(tabs[tabs.length - 1]);
+  await gZenWorkspaces.changeWorkspace(
+    gZenWorkspaces.getWorkspaces().find(space => space.uuid === workspaceID)
+  );
+}
+
 /** Zen's own version of this feature, if this Zen has it. */
 function hasNativeSupport(win) {
   return (
@@ -48,6 +75,9 @@ function canWrap(win) {
     typeof gZenWorkspaces.moveTabsToWorkspace === "function" &&
     typeof gZenWorkspaces.updateTabsContainers === "function" &&
     typeof gZenWorkspaces.workspaceElement === "function" &&
+    typeof gZenWorkspaces.getWorkspaces === "function" &&
+    typeof gZenWorkspaces.changeWorkspace === "function" &&
+    typeof gZenWorkspaces.lastSelectedWorkspaceTabs === "object" &&
     typeof gZenFolders?.changeFolderToSpace === "function" &&
     typeof gZenGlanceManager?.getTabOrGlanceParent === "function" &&
     typeof gBrowser?.zenHandleTabMove === "function" &&
@@ -70,6 +100,16 @@ export function install(win) {
   }
   const { gZenWorkspaces, gZenFolders, gBrowser, document } = win;
 
+  // Picks work on their own, so they come first and on every path below.
+  // Sine keeps one unload function per window, so each path returns one
+  // function that removes everything.
+  let uninstallPicks = () => {};
+  try {
+    uninstallPicks = installPicks(win);
+  } catch (error) {
+    console.error("Stay in Space couldn't add tab selection:", error);
+  }
+
   // If Zen has this built in, turn it on for as long as the mod is enabled.
   // Only the default value changes, so nothing is written to the profile.
   // The value is shared by all windows, so the last window to remove the mod
@@ -85,20 +125,30 @@ export function install(win) {
       defaults.getBoolPref(NATIVE_PREF);
     defaults.setBoolPref(NATIVE_PREF, true);
     const uninstall = () => {
+      uninstallPicks();
       delete win[STATE];
       if (!otherWindows().length) {
         defaults.setBoolPref(NATIVE_PREF, nativeDefault);
       }
     };
-    win[STATE] = { uninstall, nativeDefault };
+    win[STATE] = { uninstall, nativeDefault, build: BUILD };
     return uninstall;
   }
 
-  if (!canWrap(win)) {
+  const onlyPicks = () => {
     console.warn(
-      "Stay in Space: this version of Zen isn't supported, so the mod is off."
+      "Stay in Space: moving tabs isn't supported in this version of Zen, so it moves as Zen does."
     );
-    return () => {};
+    const uninstall = () => {
+      uninstallPicks();
+      delete win[STATE];
+    };
+    win[STATE] = { uninstall, build: BUILD };
+    return uninstall;
+  };
+
+  if (!canWrap(win)) {
+    return onlyPicks();
   }
 
   // Tabs: "Move to space" in the tab context menu.
@@ -114,7 +164,11 @@ export function install(win) {
       console.error("Stay in Space:", error);
     }
     if (follow) {
-      return originalChangeTabWorkspace.call(this, workspaceID);
+      if (!tabs) {
+        return originalChangeTabWorkspace.call(this, workspaceID);
+      }
+      document.getElementById("tabContextMenu").hidePopup();
+      return moveAndFollow(win, tabs, workspaceID);
     }
     document.getElementById("tabContextMenu").hidePopup();
     this.moveTabsToWorkspace(tabs, workspaceID);
@@ -208,15 +262,13 @@ export function install(win) {
   ) {
     folderSpacesPopup.removeEventListener("command", onFolderMenuCommand, true);
     folderSpacesPopup.removeEventListener("command", afterFolderMenuCommand);
-    console.warn(
-      "Stay in Space: this version of Zen isn't supported, so the mod is off."
-    );
-    return () => {};
+    return onlyPicks();
   }
   gZenWorkspaces.changeTabWorkspace = changeTabWorkspace;
   gZenFolders.changeFolderToSpace = changeFolderToSpace;
 
   const uninstall = () => {
+    uninstallPicks();
     folderSpacesPopup.removeEventListener("command", onFolderMenuCommand, true);
     folderSpacesPopup.removeEventListener("command", afterFolderMenuCommand);
     if (gZenWorkspaces.changeTabWorkspace === changeTabWorkspace) {
@@ -227,8 +279,620 @@ export function install(win) {
     }
     delete win[STATE];
   };
-  win[STATE] = { uninstall };
+  win[STATE] = { uninstall, build: BUILD };
   return uninstall;
+}
+
+// ---------------------------------------------------------------------------
+// Picks: selecting tabs without viewing them.
+//
+// Firefox's own selection (Ctrl+click) always includes the tab in view, so
+// moving a selection always takes you along. Picks are the mod's own
+// selection instead: the tab in view is only in it if you pick it. Picked
+// tabs get the attribute below; Firefox's selection is never changed, and
+// the two never exist at the same time.
+
+const PICKED = "stay-picked";
+const CTRL_PICKS_PREF = "stay-in-space.ctrl-click-picks";
+const MENU_ID = "stay-in-space-picks-menu";
+const SELECT_ITEM_ID = "stay-in-space-select-tab";
+const BAR_ID = "stay-in-space-picks-bar";
+const MAX_SPLIT_TABS = 4;
+
+const tabCount = n => (n === 1 ? "Tab" : `${n} Tabs`);
+const STRINGS = {
+  selectTab: "Select Tab",
+  moveTo: n => `Move ${tabCount(n)} to`,
+  moveAndGoTo: n => `Move ${tabCount(n)} and Go to`,
+  splitView: "Split View",
+  newFolder: "New Folder",
+  moveToFolder: "Move to Folder",
+  pin: n => `Pin ${tabCount(n)}`,
+  unpin: n => `Unpin ${tabCount(n)}`,
+  unload: n => `Unload ${tabCount(n)}`,
+  copyLinks: n => (n === 1 ? "Copy Link" : `Copy ${n} Links`),
+  close: n => `Close ${tabCount(n)}`,
+  deselectTab: "Deselect Tab",
+  clearSelection: "Clear Selection",
+  selected: n => `${n} selected`,
+  moveToButton: "Move to",
+  clearButton: "Clear selection",
+};
+
+function canPick(win) {
+  const { gBrowser, gZenWorkspaces, gZenGlanceManager, gZenViewSplitter } =
+    win;
+  return (
+    typeof gBrowser?.isTab === "function" &&
+    typeof gBrowser.removeTabs === "function" &&
+    typeof gBrowser.clearMultiSelectedTabs === "function" &&
+    typeof gZenWorkspaces?.moveTabsToWorkspace === "function" &&
+    typeof gZenWorkspaces.generateMenuItemForWorkspace === "function" &&
+    typeof gZenWorkspaces.getWorkspaces === "function" &&
+    typeof gZenWorkspaces.addChangeListeners === "function" &&
+    typeof gZenWorkspaces.removeChangeListeners === "function" &&
+    typeof gZenGlanceManager?.getTabOrGlanceParent === "function" &&
+    typeof gZenViewSplitter?.splitTabs === "function" &&
+    !!win.document.getElementById("tabContextMenu") &&
+    !!win.document.getElementById("mainPopupSet")
+  );
+}
+
+/**
+ * Adds picks to a browser window and returns a function that removes them
+ * again, leaving nothing behind.
+ */
+export function installPicks(win) {
+  // A Zen that has this built in doesn't need the mod's version.
+  if (win.gZenTabPicks) {
+    return () => {};
+  }
+  if (!canPick(win)) {
+    console.warn(
+      "Stay in Space: selecting tabs isn't supported in this version of Zen."
+    );
+    return () => {};
+  }
+  const { gBrowser, gZenWorkspaces, gZenGlanceManager, document, Services } =
+    win;
+  const parentOf = tab => gZenGlanceManager.getTabOrGlanceParent(tab);
+  const viewedTab = () => parentOf(gBrowser.selectedTab);
+  const ctrlClickPicks = () => Services.prefs.getBoolPref(CTRL_PICKS_PREF, true);
+
+  /** In pick order; the anchor is where a Shift+click range starts. */
+  const picks = new Set();
+  let anchor = null;
+
+  const inThisSpace = tab =>
+    tab.getAttribute("zen-workspace-id") === gZenWorkspaces.activeWorkspace;
+  const isPickable = tab =>
+    gBrowser.isTab(tab) &&
+    tab.ownerDocument === document &&
+    !tab.closing &&
+    !tab.hidden &&
+    tab.visible !== false &&
+    !tab.hasAttribute("zen-essential") &&
+    !tab.hasAttribute("zen-empty-tab") &&
+    !tab.hasAttribute("zen-glance-tab") &&
+    inThisSpace(tab);
+  // Tabs in a split view move together, so they're picked together.
+  const withPartners = tab =>
+    tab.group?.hasAttribute("split-view-group") ? [...tab.group.tabs] : [tab];
+
+  const setPicked = (tab, picked) => {
+    if (picked) {
+      picks.add(tab);
+      tab.setAttribute(PICKED, "true");
+    } else {
+      picks.delete(tab);
+      tab.removeAttribute(PICKED);
+    }
+  };
+
+  /** Drops picks that closed, left this space or were hidden. */
+  const prune = () => {
+    for (const tab of [...picks]) {
+      if (!tab.isConnected || !isPickable(tab)) {
+        setPicked(tab, false);
+      }
+    }
+    if (anchor && !picks.has(anchor)) {
+      anchor = null;
+    }
+  };
+
+  /** The picks in the order they appear in the sidebar. */
+  const pickedTabs = () => {
+    prune();
+    const order = new Map(gBrowser.tabs.map((tab, index) => [tab, index]));
+    return [...picks].sort((a, b) => order.get(a) - order.get(b));
+  };
+
+  const clearPicks = () => {
+    for (const tab of picks) {
+      tab.removeAttribute(PICKED);
+    }
+    picks.clear();
+    anchor = null;
+    updateBar();
+  };
+
+  // Picks and Firefox's selection never exist at the same time.
+  const startPicking = () => {
+    if (gBrowser.multiSelectedTabsCount > 0) {
+      gBrowser.clearMultiSelectedTabs();
+    }
+  };
+  const onNativeSelection = () => {
+    if (picks.size && gBrowser.multiSelectedTabsCount > 0) {
+      clearPicks();
+    }
+  };
+
+  const togglePick = tab => {
+    startPicking();
+    const picked = !picks.has(tab);
+    for (const each of withPartners(tab)) {
+      setPicked(each, picked);
+    }
+    anchor = tab;
+    updateBar();
+  };
+
+  /** Picks every tab from the anchor to this one, as shown in the sidebar. */
+  const pickRange = tab => {
+    startPicking();
+    prune();
+    const order = gBrowser.visibleTabs.filter(isPickable);
+    const from = anchor ? order.indexOf(anchor) : -1;
+    const to = order.indexOf(tab);
+    if (from < 0 || to < 0) {
+      for (const each of withPartners(tab)) {
+        setPicked(each, true);
+      }
+      anchor = tab;
+    } else {
+      for (const each of order.slice(
+        Math.min(from, to),
+        Math.max(from, to) + 1
+      )) {
+        setPicked(each, true);
+      }
+    }
+    updateBar();
+  };
+
+  // Clicks. Ctrl/Cmd+click and Shift+click on a tab pick it instead of
+  // reaching Firefox, which would view it or select it with the tab in view.
+  // Only mousedown and click are stopped: mouseup and drags work as before.
+  const tabOf = event => {
+    const tab = event.target?.closest?.("tab");
+    return tab && gBrowser.isTab(tab) ? parentOf(tab) : null;
+  };
+  const gestureTab = event => {
+    if (event.button !== 0 || event.altKey) {
+      return null;
+    }
+    const accel = event.getModifierState("Accel");
+    if (!accel && !event.shiftKey) {
+      return null;
+    }
+    if (event.target.closest?.(".tab-reset-pin-button, .tab-reset-button")) {
+      return null;
+    }
+    const tab = tabOf(event);
+    if (!tab || !isPickable(tab)) {
+      return null;
+    }
+    // With the setting off, Ctrl+click is Firefox's until a tab is picked.
+    if (!ctrlClickPicks() && !picks.size) {
+      return null;
+    }
+    return tab;
+  };
+  let pressedTab = null;
+  const onMouseDown = event => {
+    pressedTab = gestureTab(event);
+    if (pressedTab) {
+      event.stopPropagation();
+    }
+  };
+  const onClick = event => {
+    const tab = pressedTab;
+    pressedTab = null;
+    if (!tab || gestureTab(event) !== tab) {
+      return;
+    }
+    event.stopPropagation();
+    event.preventDefault();
+    if (event.shiftKey) {
+      pickRange(tab);
+    } else {
+      togglePick(tab);
+    }
+  };
+  const onDoubleClick = event => {
+    if (gestureTab(event)) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  };
+
+  // Esc clears the picks, unless something else wanted it.
+  const onKeyDown = event => {
+    if (
+      event.key !== "Escape" ||
+      !picks.size ||
+      event.defaultPrevented ||
+      event.target?.localName === "browser" ||
+      event.target?.closest?.("input, textarea, [contenteditable]") ||
+      document.querySelector(
+        "menupopup[open], panel[panelopen], #zen-glance-overlay"
+      )
+    ) {
+      return;
+    }
+    clearPicks();
+  };
+
+  // The tab menu. On a picked tab, the mod's own menu replaces Firefox's, so
+  // that every item acts on all the picks.
+  const menu = document.createXULElement("menupopup");
+  menu.id = MENU_ID;
+  document.getElementById("mainPopupSet").append(menu);
+  let menuTab = null;
+
+  const onContextMenu = event => {
+    const tab = tabOf(event);
+    if (!tab || !picks.has(tab)) {
+      return;
+    }
+    prune();
+    if (!picks.has(tab)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    menuTab = tab;
+    fillMenu();
+    if (event.button === 0 || (!event.screenX && !event.screenY)) {
+      // Opened from the keyboard.
+      menu.openPopup(tab, "after_start");
+    } else {
+      menu.openPopupAtScreen(event.screenX, event.screenY, true, event);
+    }
+  };
+
+  const item = (label, command, { disabled = false } = {}) => {
+    const element = document.createXULElement("menuitem");
+    element.setAttribute("label", label);
+    if (disabled) {
+      element.setAttribute("disabled", "true");
+    }
+    element.addEventListener("command", () => {
+      Promise.resolve()
+        .then(command)
+        .catch(error => console.error("Stay in Space:", error));
+    });
+    return element;
+  };
+  const separator = () => document.createXULElement("menuseparator");
+
+  const splitList = tabs => {
+    const viewed = viewedTab();
+    return tabs.length === 1 && tabs[0] !== viewed ? [viewed, tabs[0]] : tabs;
+  };
+
+  /** Fills a popup with the spaces to move the picks to. */
+  const fillSpaces = (popup, withHeader) => {
+    const tabs = pickedTabs();
+    const follow = shouldFollow(win, tabs);
+    if (withHeader) {
+      const header = item(
+        (follow ? STRINGS.moveAndGoTo : STRINGS.moveTo)(tabs.length),
+        null,
+        { disabled: true }
+      );
+      header.classList.add("stay-in-space-header");
+      popup.append(header);
+    }
+    for (const space of gZenWorkspaces.getWorkspaces()) {
+      const spaceItem = gZenWorkspaces.generateMenuItemForWorkspace(
+        space,
+        /* disableCurrent = */ true
+      );
+      spaceItem.addEventListener("command", () => {
+        movePicks(space.uuid).catch(error =>
+          console.error("Stay in Space:", error)
+        );
+      });
+      popup.append(spaceItem);
+    }
+  };
+
+  const fillMenu = () => {
+    menu.replaceChildren();
+    const tabs = pickedTabs();
+    const n = tabs.length;
+    if (gZenWorkspaces.getWorkspaces().length > 1) {
+      fillSpaces(menu, true);
+      menu.append(separator());
+    }
+
+    const split = splitList(tabs);
+    menu.append(
+      item(STRINGS.splitView, () => splitPicks(split), {
+        disabled:
+          !win.gZenViewSplitter.canSplit ||
+          split.length < 2 ||
+          split.length > MAX_SPLIT_TABS,
+      })
+    );
+    if (typeof win.gZenFolders?.createFolder === "function") {
+      menu.append(item(STRINGS.newFolder, () => folderPicks()));
+      const folders = (gBrowser.tabGroups ?? []).filter(
+        group =>
+          group?.isZenFolder &&
+          !group.isLiveFolder &&
+          group.getAttribute("zen-workspace-id") ===
+            gZenWorkspaces.activeWorkspace
+      );
+      if (folders.length) {
+        const folderMenu = document.createXULElement("menu");
+        folderMenu.setAttribute("label", STRINGS.moveToFolder);
+        const folderPopup = document.createXULElement("menupopup");
+        for (const folder of folders) {
+          const folderItem = item(folder.label, () =>
+            addPicksToFolder(folder)
+          );
+          if (folder.iconURL) {
+            folderItem.setAttribute("image", folder.iconURL);
+          }
+          folderPopup.append(folderItem);
+        }
+        folderMenu.append(folderPopup);
+        menu.append(folderMenu);
+      }
+    }
+    menu.append(separator());
+
+    const allPinned = tabs.every(tab => tab.pinned);
+    menu.append(
+      item(allPinned ? STRINGS.unpin(n) : STRINGS.pin(n), () =>
+        pinPicks(!allPinned)
+      )
+    );
+    if (typeof gBrowser.explicitUnloadTabs === "function") {
+      menu.append(item(STRINGS.unload(n), () => unloadPicks()));
+    }
+    menu.append(item(STRINGS.copyLinks(n), () => copyPicks()));
+    menu.append(item(STRINGS.close(n), () => closePicks()));
+    menu.append(separator());
+    menu.append(
+      item(STRINGS.deselectTab, () => {
+        if (menuTab) {
+          togglePick(menuTab);
+        }
+      })
+    );
+    menu.append(item(STRINGS.clearSelection, clearPicks));
+  };
+
+  // "Select Tab" in Firefox's tab menu, for tabs that aren't picked. It's
+  // added once Firefox has arranged the menu and removed when it closes:
+  // Firefox's arranging fails on items it doesn't know about.
+  let selectItem = null;
+  const tabContextMenu = document.getElementById("tabContextMenu");
+  const onPopupShowing = event => {
+    if (event.target !== tabContextMenu) {
+      return;
+    }
+    selectItem?.remove();
+    const triggerTab = tabContextMenu.triggerNode?.closest?.("tab");
+    const tab = triggerTab && gBrowser.isTab(triggerTab) ? parentOf(triggerTab) : null;
+    if (!tab || !isPickable(tab)) {
+      selectItem = null;
+      return;
+    }
+    selectItem = item(STRINGS.selectTab, () => togglePick(tab));
+    selectItem.id = SELECT_ITEM_ID;
+    tabContextMenu.prepend(selectItem);
+  };
+  const onPopupHidden = event => {
+    if (event.target === tabContextMenu) {
+      selectItem?.remove();
+      selectItem = null;
+    }
+  };
+
+  // Actions. Each acts on the picks still open, visible and in this space,
+  // then clears them.
+  const movePicks = async workspaceID => {
+    const tabs = pickedTabs();
+    if (!tabs.length || workspaceID === gZenWorkspaces.activeWorkspace) {
+      return;
+    }
+    const follow = shouldFollow(win, tabs);
+    clearPicks();
+    if (follow) {
+      await moveAndFollow(win, tabs, workspaceID);
+      return;
+    }
+    gZenWorkspaces.moveTabsToWorkspace([...tabs], workspaceID);
+    gZenWorkspaces.updateTabsContainers?.();
+  };
+
+  const splitPicks = tabs => {
+    win.gZenViewSplitter.splitTabs(tabs, "grid");
+    if (tabs[0].group?.hasAttribute("split-view-group")) {
+      clearPicks();
+    }
+  };
+
+  const folderPicks = () => {
+    const tabs = pickedTabs();
+    clearPicks();
+    win.gZenFolders.createFolder(tabs, { renameFolder: true });
+  };
+
+  const addPicksToFolder = folder => {
+    const tabs = pickedTabs().filter(tab => tab.group !== folder);
+    clearPicks();
+    folder.addTabs(tabs);
+  };
+
+  const pinPicks = pin => {
+    const tabs = pickedTabs();
+    clearPicks();
+    for (const tab of tabs) {
+      if (pin && !tab.pinned) {
+        gBrowser.pinTab(tab);
+      } else if (!pin && tab.pinned) {
+        gBrowser.unpinTab(tab);
+      }
+    }
+  };
+
+  const unloadPicks = () => {
+    const tabs = pickedTabs();
+    clearPicks();
+    return gBrowser.explicitUnloadTabs(tabs);
+  };
+
+  const copyPicks = () => {
+    const { BrowserUtils } = win.ChromeUtils.importESModule(
+      "resource://gre/modules/BrowserUtils.sys.mjs"
+    );
+    const links = [];
+    for (const tab of pickedTabs()) {
+      const browser = tab.linkedBrowser;
+      const shareable = BrowserUtils.getShareableURL(browser.currentURI);
+      if (!shareable) {
+        continue;
+      }
+      const uri = BrowserUtils.getExposableURI(shareable, {
+        stripTracking: true,
+      });
+      links.push({
+        url: uri.displaySpec,
+        title: browser.contentTitle || tab.label,
+      });
+    }
+    clearPicks();
+    if (!links.length) {
+      return;
+    }
+    BrowserUtils.copyLinks(links);
+    win.gZenUIManager?.showToast?.("zen-copy-urls-confirmation", {
+      l10nArgs: { count: links.length },
+      timeout: 3000,
+    });
+  };
+
+  const closePicks = () => {
+    const tabs = pickedTabs();
+    clearPicks();
+    gBrowser.removeTabs(tabs);
+  };
+
+  // The bar above the sidebar's footer: "3 selected · Move to · ✕".
+  let bar = null;
+  const updateBar = () => {
+    if (!picks.size) {
+      bar?.remove();
+      bar = null;
+      return;
+    }
+    if (!bar) {
+      bar = createBar();
+    }
+    if (bar) {
+      bar.querySelector(".stay-in-space-count").textContent = STRINGS.selected(
+        picks.size
+      );
+    }
+  };
+  const createBar = () => {
+    const anchorElement =
+      document.getElementById("zen-sidebar-foot-buttons") ??
+      document.getElementById("zen-sidebar-bottom-buttons");
+    if (!anchorElement) {
+      return null;
+    }
+    const element = document.createXULElement("hbox");
+    element.id = BAR_ID;
+    element.setAttribute("align", "center");
+    const count = document.createXULElement("label");
+    count.className = "stay-in-space-count";
+    const move = document.createXULElement("toolbarbutton");
+    move.className = "stay-in-space-move";
+    move.setAttribute("label", STRINGS.moveToButton);
+    move.setAttribute("type", "menu");
+    const spacesPopup = document.createXULElement("menupopup");
+    spacesPopup.addEventListener("popupshowing", event => {
+      if (event.target === spacesPopup) {
+        spacesPopup.replaceChildren();
+        fillSpaces(spacesPopup, true);
+      }
+    });
+    move.append(spacesPopup);
+    const clear = document.createXULElement("toolbarbutton");
+    clear.className = "stay-in-space-clear";
+    clear.setAttribute("tooltiptext", STRINGS.clearButton);
+    clear.addEventListener("command", clearPicks);
+    if (gZenWorkspaces.getWorkspaces().length < 2) {
+      move.hidden = true;
+    }
+    element.append(count, move, clear);
+    anchorElement.before(element);
+    return element;
+  };
+
+  // Picks belong to the space they were made in.
+  const onSpaceChange = () => {
+    try {
+      clearPicks();
+    } catch (error) {
+      console.error("Stay in Space:", error);
+    }
+  };
+  const onTabClose = event => {
+    if (picks.has(event.target)) {
+      setPicked(event.target, false);
+      updateBar();
+    }
+  };
+
+  win.addEventListener("mousedown", onMouseDown, true);
+  win.addEventListener("click", onClick, true);
+  win.addEventListener("dblclick", onDoubleClick, true);
+  win.addEventListener("contextmenu", onContextMenu, true);
+  win.addEventListener("keydown", onKeyDown);
+  win.addEventListener("popupshowing", onPopupShowing);
+  win.addEventListener("popuphidden", onPopupHidden);
+  gBrowser.tabContainer.addEventListener("TabMultiSelect", onNativeSelection);
+  gBrowser.tabContainer.addEventListener("TabClose", onTabClose);
+  gZenWorkspaces.addChangeListeners(onSpaceChange);
+
+  return () => {
+    win.removeEventListener("mousedown", onMouseDown, true);
+    win.removeEventListener("click", onClick, true);
+    win.removeEventListener("dblclick", onDoubleClick, true);
+    win.removeEventListener("contextmenu", onContextMenu, true);
+    win.removeEventListener("keydown", onKeyDown);
+    win.removeEventListener("popupshowing", onPopupShowing);
+    win.removeEventListener("popuphidden", onPopupHidden);
+    gBrowser.tabContainer.removeEventListener(
+      "TabMultiSelect",
+      onNativeSelection
+    );
+    gBrowser.tabContainer.removeEventListener("TabClose", onTabClose);
+    gZenWorkspaces.removeChangeListeners(onSpaceChange);
+    clearPicks();
+    menu.hidePopup?.();
+    menu.remove();
+    selectItem?.remove();
+  };
 }
 
 // Loaded by Sine in a browser window.
