@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.9";
+const BUILD = "2.0.0-picks.10";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -561,11 +561,11 @@ export function installPicks(win) {
     } else if (
       picks.size &&
       event.button === 0 &&
-      event.getModifierState("Accel") &&
+      (event.getModifierState("Accel") || event.shiftKey) &&
       event.target.closest?.(".tab-reset-pin-button")
     ) {
-      // Zen's own Ctrl+click on this button runs as usual; only Firefox's
-      // selection, which would end the picks, is kept out.
+      // Zen's own Ctrl/Shift+click on this button runs as usual; only
+      // Firefox's selection, which would end the picks, is kept out.
       event.stopPropagation();
     }
   };
