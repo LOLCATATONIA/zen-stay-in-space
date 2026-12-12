@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.2";
+const BUILD = "2.0.0-picks.7";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -49,6 +49,11 @@ async function moveAndFollow(win, tabs, workspaceID) {
   const { gBrowser, gZenWorkspaces, gZenGlanceManager } = win;
   const parentOf = tab => gZenGlanceManager.getTabOrGlanceParent(tab);
   const viewed = parentOf(gBrowser.selectedTab);
+  // Zen's own move ends the selection by showing another tab. Staying on
+  // the same tab would leave the moved tabs selected, so end it here too.
+  if (gBrowser.multiSelectedTabsCount > 0) {
+    gBrowser.clearMultiSelectedTabs();
+  }
   // Zen reverses this list in place for some layouts, so give it a copy.
   gZenWorkspaces.moveTabsToWorkspace([...tabs], workspaceID);
   gZenWorkspaces.lastSelectedWorkspaceTabs[workspaceID] =
@@ -131,7 +136,12 @@ export function install(win) {
         defaults.setBoolPref(NATIVE_PREF, nativeDefault);
       }
     };
-    win[STATE] = { uninstall, nativeDefault, build: BUILD };
+    win[STATE] = {
+      uninstall,
+      nativeDefault,
+      build: BUILD,
+      pickedTabs: uninstallPicks.pickedTabs,
+    };
     return uninstall;
   }
 
@@ -143,7 +153,11 @@ export function install(win) {
       uninstallPicks();
       delete win[STATE];
     };
-    win[STATE] = { uninstall, build: BUILD };
+    win[STATE] = {
+      uninstall,
+      build: BUILD,
+      pickedTabs: uninstallPicks.pickedTabs,
+    };
     return uninstall;
   };
 
@@ -279,7 +293,11 @@ export function install(win) {
     }
     delete win[STATE];
   };
-  win[STATE] = { uninstall, build: BUILD };
+  win[STATE] = {
+    uninstall,
+    build: BUILD,
+    pickedTabs: uninstallPicks.pickedTabs,
+  };
   return uninstall;
 }
 
@@ -665,7 +683,12 @@ export function installPicks(win) {
     if (typeof gBrowser.explicitUnloadTabs === "function") {
       menu.append(item(STRINGS.unload(n), () => unloadPicks()));
     }
-    menu.append(item(STRINGS.copyLinks(n), () => copyPicks()));
+    const copyable = shareableLinks(tabs).links.length;
+    menu.append(
+      item(STRINGS.copyLinks(copyable || n), () => copyPicks(), {
+        disabled: !copyable,
+      })
+    );
     menu.append(item(STRINGS.close(n), () => closePicks()));
     menu.append(separator());
     menu.append(
@@ -729,10 +752,22 @@ export function installPicks(win) {
     }
   };
 
+  // Like Zen's own New Folder: the folder takes the place of the tab that
+  // was right-clicked.
   const folderPicks = () => {
+    const { gZenFolders } = win;
     const tabs = pickedTabs();
+    const trigger = tabs.includes(menuTab) ? menuTab : tabs[0];
+    const canInsertBefore =
+      !trigger.group?.hasAttribute("split-view-group") &&
+      (typeof gZenFolders.canDropElement !== "function" ||
+        gZenFolders.canDropElement({ isZenFolder: true }, trigger));
     clearPicks();
-    win.gZenFolders.createFolder(tabs, { renameFolder: true });
+    gZenFolders.createFolder(tabs, {
+      insertAfter: canInsertBefore ? null : trigger.group,
+      insertBefore: canInsertBefore ? trigger : null,
+      renameFolder: true,
+    });
   };
 
   const addPicksToFolder = folder => {
@@ -759,12 +794,13 @@ export function installPicks(win) {
     return gBrowser.explicitUnloadTabs(tabs);
   };
 
-  const copyPicks = () => {
+  /** The picks' addresses, as Firefox's own Copy Link would copy them. */
+  const shareableLinks = tabs => {
     const { BrowserUtils } = win.ChromeUtils.importESModule(
       "resource://gre/modules/BrowserUtils.sys.mjs"
     );
     const links = [];
-    for (const tab of pickedTabs()) {
+    for (const tab of tabs) {
       const browser = tab.linkedBrowser;
       const shareable = BrowserUtils.getShareableURL(browser.currentURI);
       if (!shareable) {
@@ -778,6 +814,11 @@ export function installPicks(win) {
         title: browser.contentTitle || tab.label,
       });
     }
+    return { BrowserUtils, links };
+  };
+
+  const copyPicks = () => {
+    const { BrowserUtils, links } = shareableLinks(pickedTabs());
     clearPicks();
     if (!links.length) {
       return;
@@ -874,7 +915,7 @@ export function installPicks(win) {
   gBrowser.tabContainer.addEventListener("TabClose", onTabClose);
   gZenWorkspaces.addChangeListeners(onSpaceChange);
 
-  return () => {
+  const uninstall = () => {
     win.removeEventListener("mousedown", onMouseDown, true);
     win.removeEventListener("click", onClick, true);
     win.removeEventListener("dblclick", onDoubleClick, true);
@@ -893,6 +934,9 @@ export function installPicks(win) {
     menu.remove();
     selectItem?.remove();
   };
+  // For the tests: the picks, in sidebar order.
+  uninstall.pickedTabs = pickedTabs;
+  return uninstall;
 }
 
 // Loaded by Sine in a browser window.
