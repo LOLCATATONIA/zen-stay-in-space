@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.8";
+const BUILD = "2.0.0-picks.9";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -45,7 +45,7 @@ export function shouldFollow(win, tabs) {
  * does, except that the tab in view stays in view. Zen shows the last of the
  * moved tabs instead, which is another tab when several move together.
  */
-async function moveAndFollow(win, tabs, workspaceID) {
+async function moveAndFollow(win, tabs, workspaceID, onMoved = () => {}) {
   const { gBrowser, gZenWorkspaces, gZenGlanceManager } = win;
   const parentOf = tab => gZenGlanceManager.getTabOrGlanceParent(tab);
   const viewed = parentOf(gBrowser.selectedTab);
@@ -56,6 +56,7 @@ async function moveAndFollow(win, tabs, workspaceID) {
   }
   // Zen reverses this list in place for some layouts, so give it a copy.
   gZenWorkspaces.moveTabsToWorkspace([...tabs], workspaceID);
+  onMoved();
   gZenWorkspaces.lastSelectedWorkspaceTabs[workspaceID] =
     viewed.getAttribute("zen-workspace-id") === workspaceID
       ? viewed
@@ -336,7 +337,12 @@ const MENU_ID = "stay-in-space-picks-menu";
 const SELECT_ITEM_ID = "stay-in-space-select-tab";
 const BAR_ID = "stay-in-space-picks-bar";
 const MAX_SPLIT_TABS = 4;
-const CHANGE_EVENTS = ["TabHide", "TabMove", "TabAttrModified", "TabGrouped"];
+const CHANGE_EVENTS = [
+  "TabHide",
+  "TabMove",
+  "TabAttrModified",
+  "TabGroupCollapse",
+];
 
 const tabCount = n => (n === 1 ? "Tab" : `${n} Tabs`);
 const STRINGS = {
@@ -359,8 +365,7 @@ const STRINGS = {
 };
 
 function canPick(win) {
-  const { gBrowser, gZenWorkspaces, gZenGlanceManager, gZenViewSplitter } =
-    win;
+  const { gBrowser, gZenWorkspaces, gZenGlanceManager, gZenViewSplitter } = win;
   return (
     typeof gBrowser?.isTab === "function" &&
     typeof gBrowser.removeTabs === "function" &&
@@ -398,7 +403,8 @@ export function installPicks(win) {
     win;
   const parentOf = tab => gZenGlanceManager.getTabOrGlanceParent(tab);
   const viewedTab = () => parentOf(gBrowser.selectedTab);
-  const ctrlClickPicks = () => Services.prefs.getBoolPref(CTRL_PICKS_PREF, true);
+  const ctrlClickPicks = () =>
+    Services.prefs.getBoolPref(CTRL_PICKS_PREF, true);
 
   /** In pick order; the anchor is where a Shift+click range starts. */
   const picks = new Set();
@@ -476,7 +482,7 @@ export function installPicks(win) {
     for (const each of withPartners(tab)) {
       setPicked(each, picked);
     }
-    anchor = tab;
+    anchor = picks.size ? tab : null;
     updateBar();
   };
 
@@ -485,8 +491,13 @@ export function installPicks(win) {
     startPicking();
     prune();
     // The tabs as shown: tabs in collapsed folders and sections are left out.
+    const pinnedCollapsed =
+      !!gZenWorkspaces.activeWorkspaceElement?.hasCollapsedPinnedTabs;
     const order = gBrowser.visibleTabs.filter(
-      tab => isPickable(tab) && (tab.checkVisibility?.() ?? true)
+      tab =>
+        isPickable(tab) &&
+        !(tab.pinned && pinnedCollapsed) &&
+        (tab.checkVisibility?.() ?? true)
     );
     const from = anchor ? order.indexOf(anchor) : -1;
     const to = order.indexOf(tab);
@@ -523,8 +534,13 @@ export function installPicks(win) {
     if (!accel && !event.shiftKey) {
       return null;
     }
-    // Clicks in a text field, such as renaming a tab, belong to the field.
-    if (event.target.closest?.("input, textarea, [contenteditable]")) {
+    // Clicks in a text field, such as renaming a tab, belong to the field,
+    // and Ctrl+click on a pinned tab's reset button is Zen's own.
+    if (
+      event.target.closest?.(
+        "input, textarea, [contenteditable], .tab-reset-pin-button"
+      )
+    ) {
       return null;
     }
     const tab = tabOf(event);
@@ -541,6 +557,15 @@ export function installPicks(win) {
   const onMouseDown = event => {
     pressedTab = gestureTab(event);
     if (pressedTab) {
+      event.stopPropagation();
+    } else if (
+      picks.size &&
+      event.button === 0 &&
+      event.getModifierState("Accel") &&
+      event.target.closest?.(".tab-reset-pin-button")
+    ) {
+      // Zen's own Ctrl+click on this button runs as usual; only Firefox's
+      // selection, which would end the picks, is kept out.
       event.stopPropagation();
     }
   };
@@ -697,9 +722,7 @@ export function installPicks(win) {
         folderMenu.setAttribute("label", STRINGS.moveToFolder);
         const folderPopup = document.createXULElement("menupopup");
         for (const folder of folders) {
-          const folderItem = item(folder.label, () =>
-            addPicksToFolder(folder)
-          );
+          const folderItem = item(folder.label, () => addPicksToFolder(folder));
           if (folder.iconURL) {
             folderItem.setAttribute("image", folder.iconURL);
           }
@@ -749,7 +772,8 @@ export function installPicks(win) {
     }
     selectItem?.remove();
     const triggerTab = tabContextMenu.triggerNode?.closest?.("tab");
-    const tab = triggerTab && gBrowser.isTab(triggerTab) ? parentOf(triggerTab) : null;
+    const tab =
+      triggerTab && gBrowser.isTab(triggerTab) ? parentOf(triggerTab) : null;
     if (!tab || !isPickable(tab)) {
       selectItem = null;
       return;
@@ -774,7 +798,7 @@ export function installPicks(win) {
     }
     const follow = shouldFollow(win, tabs);
     if (follow) {
-      await moveAndFollow(win, tabs, workspaceID);
+      await moveAndFollow(win, tabs, workspaceID, clearPicks);
     } else {
       gZenWorkspaces.moveTabsToWorkspace([...tabs], workspaceID);
       gZenWorkspaces.updateTabsContainers?.();
@@ -788,8 +812,9 @@ export function installPicks(win) {
     document.querySelectorAll("tab-group[split-view-group]").length;
   const splitPicks = tabs => {
     const before = splitViewCount();
-    win.gZenViewSplitter.splitTabs(tabs, "grid");
-    if (splitViewCount() > before) {
+    // Zen returns nothing when it can't split.
+    const result = win.gZenViewSplitter.splitTabs(tabs, "grid");
+    if (result || splitViewCount() > before) {
       clearPicks();
     }
   };
@@ -955,7 +980,10 @@ export function installPicks(win) {
   };
   // A picked tab can be hidden, turned into an Essential or moved away.
   const onTabChange = event => {
-    if (picks.has(event.target)) {
+    if (
+      picks.size &&
+      (picks.has(event.target) || !gBrowser.isTab(event.target))
+    ) {
       updateBar();
     }
   };
