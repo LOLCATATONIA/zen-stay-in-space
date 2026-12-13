@@ -12,15 +12,26 @@ tab[stay-picked] > .tab-stack > .tab-background {
 #stay-in-space-picks-bar {
   margin: 4px 10px;
   padding: 2px 2px 2px 10px;
-  gap: 2px;
   border-radius: var(--border-radius-medium, 8px);
   outline: 1px solid color-mix(in srgb, currentColor 45%, transparent);
   font-size: 12px;
   white-space: nowrap;
 
+  & .stay-in-space-row {
+    gap: 2px;
+  }
+
+  /* In a narrow sidebar, "N selected" gives way first, not the buttons. */
   & .stay-in-space-count {
     flex: 1;
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  & .stay-in-space-row > toolbarbutton {
+    flex-shrink: 0;
   }
 
   & toolbarbutton {
@@ -44,6 +55,14 @@ tab[stay-picked] > .tab-stack > .tab-background {
 
   & .stay-in-space-count {
     cursor: default;
+  }
+
+  /* The hint for a single selected tab: its own smaller, dimmer line. */
+  & .stay-in-space-hint {
+    margin: 0 0 3px;
+    font-size: 11px;
+    white-space: normal;
+    opacity: 0.7;
   }
 
   /* "Clear" as a labelled button, like "Move to". */

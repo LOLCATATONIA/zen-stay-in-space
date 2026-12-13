@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.13";
+const BUILD = "2.0.0-picks.14";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -333,6 +333,9 @@ function installAll(win) {
 const PICKED = "stay-picked";
 const PICKS_UNINSTALL = Symbol.for("zen-stay-in-space-picks");
 const CTRL_PICKS_PREF = "stay-in-space.ctrl-click-picks";
+// How often the user has selected two or more tabs; the hint stops after a few.
+const MULTI_COUNT_PREF = "stay-in-space.multi-selections";
+const HINT_UNTIL = 3;
 const MENU_ID = "stay-in-space-picks-menu";
 const SELECT_ITEM_ID = "stay-in-space-select-tab";
 const BAR_ID = "stay-in-space-picks-bar";
@@ -363,6 +366,7 @@ const STRINGS = {
   moveToButton: "Move to",
   clearButton: "Clear",
   clearTooltip: "Clear selection (Esc)",
+  hint: mod => `${mod}+click to add · Shift+click for a range`,
 };
 
 function canPick(win) {
@@ -972,10 +976,20 @@ export function installPicks(win) {
     gBrowser.removeTabs(tabs);
   };
 
-  // The bar above the sidebar's footer: "3 selected · Move to · ✕".
+  // The bar above the sidebar's footer: "3 selected · Move to · Clear". With
+  // one tab selected, a hint below says how to add more, until the user has
+  // selected several tabs a few times.
   let bar = null;
+  let lastSize = 0;
   const updateBar = () => {
     prune();
+    if (lastSize < 2 && picks.size >= 2) {
+      const count = Services.prefs.getIntPref(MULTI_COUNT_PREF, 0);
+      if (count < HINT_UNTIL) {
+        Services.prefs.setIntPref(MULTI_COUNT_PREF, count + 1);
+      }
+    }
+    lastSize = picks.size;
     if (!picks.size) {
       bar?.remove();
       bar = null;
@@ -988,6 +1002,9 @@ export function installPicks(win) {
       bar.querySelector(".stay-in-space-count").textContent = STRINGS.selected(
         picks.size
       );
+      bar.querySelector(".stay-in-space-hint").hidden =
+        picks.size !== 1 ||
+        Services.prefs.getIntPref(MULTI_COUNT_PREF, 0) >= HINT_UNTIL;
     }
   };
   const createBar = () => {
@@ -997,9 +1014,11 @@ export function installPicks(win) {
     if (!anchorElement) {
       return null;
     }
-    const element = document.createXULElement("hbox");
+    const element = document.createXULElement("vbox");
     element.id = BAR_ID;
-    element.setAttribute("align", "center");
+    const row = document.createXULElement("hbox");
+    row.className = "stay-in-space-row";
+    row.setAttribute("align", "center");
     // The count is part of the Clear target: a bigger, obvious place to click.
     const count = document.createXULElement("label");
     count.className = "stay-in-space-count";
@@ -1029,7 +1048,13 @@ export function installPicks(win) {
     if (gZenWorkspaces.getWorkspaces().length < 2) {
       move.hidden = true;
     }
-    element.append(count, move, clear);
+    const hint = document.createXULElement("label");
+    hint.className = "stay-in-space-hint";
+    hint.textContent = STRINGS.hint(
+      win.AppConstants?.platform === "macosx" ? "⌘" : "Ctrl"
+    );
+    row.append(count, move, clear);
+    element.append(row, hint);
     anchorElement.before(element);
     return element;
   };
