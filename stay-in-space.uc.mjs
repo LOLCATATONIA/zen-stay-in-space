@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.11";
+const BUILD = "2.0.0-picks.12";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -412,19 +412,23 @@ export function installPicks(win) {
 
   const inThisSpace = tab =>
     tab.getAttribute("zen-workspace-id") === gZenWorkspaces.activeWorkspace;
+  // Tabs in a split view move together, so they're picked together.
+  const withPartners = tab =>
+    tab.group?.hasAttribute("split-view-group") ? [...tab.group.tabs] : [tab];
+  // A collapsed folder or pinned section still shows the whole split of the
+  // tab in view, but Zen counts only that tab as visible.
+  const isShown = tab =>
+    !tab.hidden &&
+    withPartners(tab).some(each => !each.hidden && each.visible !== false);
   const isPickable = tab =>
     gBrowser.isTab(tab) &&
     tab.ownerDocument === document &&
     !tab.closing &&
-    !tab.hidden &&
-    tab.visible !== false &&
+    isShown(tab) &&
     !tab.hasAttribute("zen-essential") &&
     !tab.hasAttribute("zen-empty-tab") &&
     !tab.hasAttribute("zen-glance-tab") &&
     inThisSpace(tab);
-  // Tabs in a split view move together, so they're picked together.
-  const withPartners = tab =>
-    tab.group?.hasAttribute("split-view-group") ? [...tab.group.tabs] : [tab];
 
   const setPicked = (tab, picked) => {
     if (picked) {
@@ -492,12 +496,15 @@ export function installPicks(win) {
     prune();
     // The tabs as shown: Zen's visibleTabs leaves out tabs in collapsed
     // folders and in a collapsed pinned section, except the ones it still
-    // shows there, such as the tab in view.
+    // shows there, such as the tab in view. A shown split partner isn't in
+    // it, so a tab is found through its split.
     const order = gBrowser.visibleTabs.filter(
       tab => isPickable(tab) && (tab.checkVisibility?.() ?? true)
     );
-    const from = anchor ? order.indexOf(anchor) : -1;
-    const to = order.indexOf(tab);
+    const indexOf = target =>
+      order.findIndex(each => withPartners(target).includes(each));
+    const from = anchor ? indexOf(anchor) : -1;
+    const to = indexOf(tab);
     if (from < 0 || to < 0) {
       for (const each of withPartners(tab)) {
         setPicked(each, true);
