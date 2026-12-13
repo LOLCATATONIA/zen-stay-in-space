@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.15";
+const BUILD = "2.0.0-picks.16";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -338,6 +338,8 @@ const HINT_PREF = "stay-in-space.show-hint";
 const MENU_ID = "stay-in-space-picks-menu";
 const SELECT_ITEM_ID = "stay-in-space-select-tab";
 const BAR_ID = "stay-in-space-picks-bar";
+// Zen's Library shows copies of the tabs of every space; this marks a copy.
+const LIBRARY_COPY = "zen-library-copy";
 const MAX_SPLIT_TABS = 4;
 const CHANGE_EVENTS = [
   "TabHide",
@@ -426,8 +428,17 @@ export function installPicks(win) {
   const isShown = tab =>
     !tab.hidden &&
     withPartners(tab).some(each => !each.hidden && each.visible !== false);
+  // The Library's Spaces section shows every space as a card of copies of
+  // its tabs. A copy stands for its real tab: picks are always real tabs.
+  const library = () => document.querySelector("zen-library");
+  const librarySection = () =>
+    document.querySelector("zen-library-spaces-section");
+  const libraryOpen = () => !!library()?.hasAttribute("open");
+  const isCopy = element => !!element?.hasAttribute?.(LIBRARY_COPY);
+  const copyOf = tab => librarySection()?.copyForTab?.(tab) ?? null;
   const isPickable = tab =>
     gBrowser.isTab(tab) &&
+    !isCopy(tab) &&
     tab.ownerDocument === document &&
     !tab.closing &&
     isShown(tab) &&
@@ -435,6 +446,27 @@ export function installPicks(win) {
     !tab.hasAttribute("zen-empty-tab") &&
     !tab.hasAttribute("zen-glance-tab") &&
     inThisSpace(tab);
+  // In the Library, tabs of every space can be picked, except in a locked
+  // space, whose card takes no clicks. Picks outside the space in view end
+  // when the Library closes.
+  const isLibraryPickable = tab => {
+    const space = tab?.getAttribute?.("zen-workspace-id");
+    return (
+      libraryOpen() &&
+      !!librarySection() &&
+      gBrowser.isTab(tab) &&
+      !isCopy(tab) &&
+      tab.ownerDocument === document &&
+      !tab.closing &&
+      !tab.hidden &&
+      !tab.hasAttribute("zen-essential") &&
+      !tab.hasAttribute("zen-empty-tab") &&
+      !tab.hasAttribute("zen-glance-tab") &&
+      !!space &&
+      !gZenWorkspaces.isSpaceLocked?.(space)
+    );
+  };
+  const canKeep = tab => isPickable(tab) || isLibraryPickable(tab);
 
   const setPicked = (tab, picked) => {
     pendingEsc = null;
@@ -445,31 +477,49 @@ export function installPicks(win) {
       picks.delete(tab);
       tab.removeAttribute(PICKED);
     }
+    // A copy takes the mark when it's built; this keeps a built one in step.
+    copyOf(tab)?.toggleAttribute(PICKED, picked);
   };
 
   /** Drops picks that closed, left this space or were hidden. */
   const prune = () => {
     for (const tab of [...picks]) {
-      if (!tab.isConnected || !isPickable(tab)) {
+      if (!tab.isConnected || !canKeep(tab)) {
         setPicked(tab, false);
       }
     }
-    if (anchor && (!anchor.isConnected || !isPickable(anchor))) {
+    if (anchor && (!anchor.isConnected || !canKeep(anchor))) {
       anchor = null;
     }
   };
 
-  /** The picks in the order they appear in the sidebar. */
+  /**
+   * The picks in the order they appear in the sidebar; from the Library,
+   * space by space. Zen's gBrowser.tabs holds only the space in view.
+   */
   const pickedTabs = () => {
     prune();
-    const order = new Map(gBrowser.tabs.map((tab, index) => [tab, index]));
-    return [...picks].sort((a, b) => order.get(a) - order.get(b));
+    const all = gZenWorkspaces.allStoredTabs ?? gBrowser.tabs;
+    const order = new Map(all.map((tab, index) => [tab, index]));
+    const spaces = new Map(
+      gZenWorkspaces.getWorkspaces().map((space, index) => [space.uuid, index])
+    );
+    const spaceOf = tab =>
+      spaces.get(tab.getAttribute("zen-workspace-id")) ?? -1;
+    const placeOf = tab => order.get(tab) ?? Infinity;
+    return [...picks].sort(
+      (a, b) => spaceOf(a) - spaceOf(b) || placeOf(a) - placeOf(b)
+    );
   };
 
   const clearPicks = () => {
     pendingEsc = null;
     for (const tab of picks) {
       tab.removeAttribute(PICKED);
+    }
+    for (const copy of librarySection()?.querySelectorAll(`tab[${PICKED}]`) ??
+      []) {
+      copy.removeAttribute(PICKED);
     }
     picks.clear();
     anchor = null;
@@ -498,17 +548,39 @@ export function installPicks(win) {
     updateBar();
   };
 
-  /** Picks every tab from the anchor to this one, as shown in the sidebar. */
-  const pickRange = tab => {
-    startPicking();
-    prune();
-    // The tabs as shown: Zen's visibleTabs leaves out tabs in collapsed
-    // folders and in a collapsed pinned section, except the ones it still
-    // shows there, such as the tab in view. A shown split partner isn't in
-    // it, so a tab is found through its split.
-    const order = gBrowser.visibleTabs.filter(
+  /** The tabs as shown in the sidebar, for a Shift+click range. */
+  const sidebarOrder = () =>
+    // Zen's visibleTabs leaves out tabs in collapsed folders and in a
+    // collapsed pinned section, except the ones it still shows there, such
+    // as the tab in view.
+    gBrowser.visibleTabs.filter(
       tab => isPickable(tab) && (tab.checkVisibility?.() ?? true)
     );
+  /** The tabs as shown in a Library card: a range stays in one space. */
+  const cardOrder = copy => {
+    const strip = copy.closest(".zen-library-space-tabs");
+    const order = [];
+    for (const each of strip?.querySelectorAll("tab") ?? []) {
+      const tab = librarySection()?.realElementFor?.(each);
+      if (
+        tab &&
+        parentOf(tab) === tab &&
+        !order.includes(tab) &&
+        (each.checkVisibility?.() ?? true) &&
+        isLibraryPickable(tab)
+      ) {
+        order.push(tab);
+      }
+    }
+    return order;
+  };
+
+  /** Picks every tab from the anchor to this one, as shown. */
+  const pickRange = (tab, order) => {
+    startPicking();
+    prune();
+    // A shown split partner may be missing from the order, so a tab is found
+    // through its split.
     const indexOf = target =>
       order.findIndex(each => withPartners(target).includes(each));
     const from = anchor ? indexOf(anchor) : -1;
@@ -536,7 +608,19 @@ export function installPicks(win) {
   // Only mousedown and click are stopped: mouseup and drags work as before.
   const tabOf = event => {
     const tab = event.target?.closest?.("tab");
-    return tab && gBrowser.isTab(tab) ? parentOf(tab) : null;
+    if (!tab || !gBrowser.isTab(tab)) {
+      return null;
+    }
+    if (isCopy(tab)) {
+      const real = librarySection()?.realElementFor?.(tab);
+      return real ? parentOf(real) : null;
+    }
+    return parentOf(tab);
+  };
+  /** The Library copy an event happened on, if any. */
+  const eventCopy = event => {
+    const tab = event.target?.closest?.("tab");
+    return isCopy(tab) && librarySection()?.contains(tab) ? tab : null;
   };
   const gestureTab = event => {
     if (event.button !== 0 || event.altKey) {
@@ -556,7 +640,10 @@ export function installPicks(win) {
       return null;
     }
     const tab = tabOf(event);
-    if (!tab || !isPickable(tab)) {
+    if (
+      !tab ||
+      !(eventCopy(event) ? isLibraryPickable(tab) : isPickable(tab))
+    ) {
       return null;
     }
     // With the setting off, Ctrl+click is Firefox's until a tab is picked.
@@ -590,7 +677,8 @@ export function installPicks(win) {
     event.stopPropagation();
     event.preventDefault();
     if (event.shiftKey) {
-      pickRange(tab);
+      const copy = eventCopy(event);
+      pickRange(tab, copy ? cardOrder(copy) : sidebarOrder());
     } else {
       togglePick(tab);
     }
@@ -702,7 +790,7 @@ export function installPicks(win) {
       (!event.screenX && !event.screenY)
     ) {
       // Opened from the keyboard.
-      menu.openPopup(tab, "after_start");
+      menu.openPopup(eventCopy(event) ?? tab, "after_start");
     } else {
       menu.openPopupAtScreen(event.screenX, event.screenY, true, event);
     }
@@ -731,7 +819,9 @@ export function installPicks(win) {
   /** Fills a popup with the spaces to move the picks to. */
   const fillSpaces = (popup, withHeader) => {
     const tabs = pickedTabs();
-    const follow = shouldFollow(win, tabs);
+    // From the Library nothing switches space, as with its own drag.
+    const inLibrary = libraryOpen();
+    const follow = !inLibrary && shouldFollow(win, tabs);
     if (withHeader) {
       const header = item(
         (follow ? STRINGS.moveAndGoTo : STRINGS.moveTo)(tabs.length),
@@ -744,8 +834,16 @@ export function installPicks(win) {
     for (const space of gZenWorkspaces.getWorkspaces()) {
       const spaceItem = gZenWorkspaces.generateMenuItemForWorkspace(
         space,
-        /* disableCurrent = */ true
+        /* disableCurrent = */ !inLibrary
       );
+      // In the Library the picks may come from several spaces: only a space
+      // that already holds them all is left out.
+      if (
+        inLibrary &&
+        tabs.every(tab => tab.getAttribute("zen-workspace-id") === space.uuid)
+      ) {
+        spaceItem.setAttribute("disabled", "true");
+      }
       spaceItem.addEventListener("command", () => {
         movePicks(space.uuid).catch(error =>
           console.error("Stay in Space:", error)
@@ -764,17 +862,22 @@ export function installPicks(win) {
       menu.append(separator());
     }
 
+    // Split views and folders are made in the space in view.
+    const allHere = tabs.every(inThisSpace);
     const split = splitList(tabs);
     menu.append(
       item(STRINGS.splitView, () => splitPicks(split), {
         disabled:
+          !allHere ||
           !win.gZenViewSplitter.canSplit ||
           split.length < 2 ||
           split.length > MAX_SPLIT_TABS,
       })
     );
     if (typeof win.gZenFolders?.createFolder === "function") {
-      menu.append(item(STRINGS.newFolder, () => folderPicks()));
+      menu.append(
+        item(STRINGS.newFolder, () => folderPicks(), { disabled: !allHere })
+      );
       const folders = (gBrowser.tabGroups ?? []).filter(
         group =>
           group?.isZenFolder &&
@@ -782,7 +885,7 @@ export function installPicks(win) {
           group.getAttribute("zen-workspace-id") ===
             gZenWorkspaces.activeWorkspace
       );
-      if (folders.length) {
+      if (folders.length && allHere) {
         const folderMenu = document.createXULElement("menu");
         folderMenu.setAttribute("label", STRINGS.moveToFolder);
         const folderPopup = document.createXULElement("menupopup");
@@ -839,7 +942,7 @@ export function installPicks(win) {
     const triggerTab = tabContextMenu.triggerNode?.closest?.("tab");
     const tab =
       triggerTab && gBrowser.isTab(triggerTab) ? parentOf(triggerTab) : null;
-    if (!tab || !isPickable(tab)) {
+    if (!tab || !canKeep(tab)) {
       selectItem = null;
       return;
     }
@@ -858,10 +961,15 @@ export function installPicks(win) {
   // then clears them.
   const movePicks = async workspaceID => {
     const tabs = pickedTabs();
-    if (!tabs.length || workspaceID === gZenWorkspaces.activeWorkspace) {
+    const inLibrary = libraryOpen();
+    if (
+      !tabs.length ||
+      (!inLibrary && workspaceID === gZenWorkspaces.activeWorkspace)
+    ) {
       return;
     }
-    const follow = shouldFollow(win, tabs);
+    // From the Library nothing switches space, as with its own drag.
+    const follow = !inLibrary && shouldFollow(win, tabs);
     if (follow) {
       await moveAndFollow(win, tabs, workspaceID, clearPicks);
     } else {
@@ -977,7 +1085,32 @@ export function installPicks(win) {
 
   // The bar above the sidebar's footer: "3 selected · Move to · Clear". With
   // one tab selected, a hint below says how to add more, unless turned off.
+  // While the Library is open it covers the sidebar, so the bar moves to the
+  // bottom of the Library's cards.
   let bar = null;
+  const barAnchor = () =>
+    document.getElementById("zen-sidebar-foot-buttons") ??
+    document.getElementById("zen-sidebar-bottom-buttons");
+  const placeBar = () => {
+    if (!bar) {
+      return;
+    }
+    const lib = library();
+    const content = lib?.querySelector("#zen-library-content");
+    if (libraryOpen() && content) {
+      if (bar.parentElement !== lib) {
+        lib.append(bar);
+      }
+      bar.setAttribute("in-library", "true");
+      const offset =
+        content.getBoundingClientRect().left - lib.getBoundingClientRect().left;
+      bar.style.insetInlineStart = `${Math.round(offset) + 24}px`;
+    } else if (bar.hasAttribute("in-library") || !bar.isConnected) {
+      bar.removeAttribute("in-library");
+      bar.style.removeProperty("inset-inline-start");
+      barAnchor()?.before(bar);
+    }
+  };
   const updateBar = () => {
     prune();
     if (!picks.size) {
@@ -988,6 +1121,7 @@ export function installPicks(win) {
     if (!bar) {
       bar = createBar();
     }
+    placeBar();
     if (bar) {
       bar.querySelector(".stay-in-space-count").textContent = STRINGS.selected(
         picks.size
@@ -997,10 +1131,7 @@ export function installPicks(win) {
     }
   };
   const createBar = () => {
-    const anchorElement =
-      document.getElementById("zen-sidebar-foot-buttons") ??
-      document.getElementById("zen-sidebar-bottom-buttons");
-    if (!anchorElement) {
+    if (!barAnchor()) {
       return null;
     }
     const element = document.createXULElement("vbox");
@@ -1049,17 +1180,139 @@ export function installPicks(win) {
     actions.append(move, clear);
     row.append(count, actions);
     element.append(row, hint);
-    anchorElement.before(element);
     return element;
   };
 
   // Picks belong to the space they were made in.
+  // Picks belong to the space they were made in, but in the Library every
+  // space is in view, so a space switch there keeps them.
   const onSpaceChange = () => {
     try {
-      clearPicks();
+      updateBar();
     } catch (error) {
       console.error("Stay in Space:", error);
     }
+  };
+  // When the Library opens or closes: the bar moves, and picks outside the
+  // space in view end.
+  const libraryObserver = new win.MutationObserver(() => {
+    try {
+      updateBar();
+    } catch (error) {
+      console.error("Stay in Space:", error);
+    }
+  });
+  if (library()) {
+    libraryObserver.observe(library(), {
+      attributes: true,
+      attributeFilter: ["open"],
+    });
+  }
+
+  // Esc in the Library first clears the picks; the next Esc closes it. The
+  // Library listens on the document, so this runs before it.
+  const onLibraryKeyDown = event => {
+    const target = event.composedPath?.()[0] ?? event.target;
+    if (
+      event.key !== "Escape" ||
+      !picks.size ||
+      !libraryOpen() ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.metaKey ||
+      target?.closest?.("input, textarea, [contenteditable]") ||
+      document.querySelector("panel[panelopen], menupopup[open]")
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    clearPicks();
+  };
+
+  // Dragging a picked tab in the Library takes all the picks along. Zen's
+  // Library drop already moves every tab the drag carries; the drag is made
+  // to carry the picks, in sidebar order, a split view as one item.
+  const tabDragAndDrop = gBrowser.tabContainer.tabDragAndDrop;
+  const originalStartTabDrag = tabDragAndDrop?.startTabDrag;
+  let draggingPicks = false;
+  const extendLibraryDrag = (strip, event, item, options) => {
+    draggingPicks = false;
+    const source = options?.dragImageSource;
+    if (!options?.fromTabList || !isCopy(source) || !item?._dragData) {
+      return;
+    }
+    const dragged = gBrowser.isTabGroupLabel(item) ? item.group.tabs : [item];
+    if (!dragged.some(tab => picks.has(tab))) {
+      return;
+    }
+    const moving = [];
+    for (const tab of pickedTabs()) {
+      const element = tab.group?.hasAttribute("split-view-group")
+        ? tab.group.labelElement
+        : tab;
+      if (!moving.includes(element)) {
+        moving.push(element);
+      }
+    }
+    if (!moving.includes(item)) {
+      moving.unshift(item);
+    }
+    item._dragData.movingTabs = moving;
+    item._dragData.movingTabsSet = new Set(moving);
+    draggingPicks = true;
+    // The drag image: a stack of the picks with their count, the dragged one
+    // on top. On macOS Zen builds it differently; there it stays one tab.
+    if (
+      moving.length < 2 ||
+      win.AppConstants?.platform === "macosx" ||
+      typeof strip._createDragImageForTabs !== "function" ||
+      !strip.originalDragImageArgs?.length
+    ) {
+      return;
+    }
+    const shown = [source];
+    for (const element of moving) {
+      if (element === item) {
+        continue;
+      }
+      const tab = gBrowser.isTabGroupLabel(element)
+        ? element.group.tabs[0]
+        : element;
+      const copy = copyOf(tab);
+      const copyShown = gBrowser.isTabGroupLabel(element) ? copy?.group : copy;
+      shown.push(copyShown?.isConnected ? copyShown : element);
+    }
+    const [, offsetX, offsetY] = strip.originalDragImageArgs;
+    strip._tempDragImageParent?.remove();
+    const image = strip._createDragImageForTabs(shown);
+    strip.originalDragImageArgs = [image, offsetX, offsetY];
+    event.dataTransfer.setDragImage(image, offsetX, offsetY);
+  };
+  if (typeof originalStartTabDrag === "function") {
+    tabDragAndDrop.startTabDrag = function (event, item, ...args) {
+      const result = originalStartTabDrag.call(this, event, item, ...args);
+      try {
+        extendLibraryDrag(this, event, item, args[0]);
+      } catch (error) {
+        draggingPicks = false;
+        console.error("Stay in Space:", error);
+      }
+      return result;
+    };
+  }
+  // The picks end once they've been dropped in the Library.
+  const onDrop = event => {
+    if (draggingPicks && librarySection()?.contains(event.target)) {
+      draggingPicks = false;
+      win.setTimeout(clearPicks, 0);
+    }
+  };
+  const onDragEnd = () => {
+    draggingPicks = false;
   };
   const onTabClose = event => {
     if (picks.has(event.target)) {
@@ -1082,6 +1335,9 @@ export function installPicks(win) {
   win.addEventListener("dblclick", onDoubleClick, true);
   win.addEventListener("contextmenu", onContextMenu, true);
   win.addEventListener("keydown", onKeyDown);
+  win.addEventListener("keydown", onLibraryKeyDown, true);
+  win.addEventListener("drop", onDrop, true);
+  win.addEventListener("dragend", onDragEnd, true);
   win.addEventListener("click", onEmptySpaceClick);
   win.addEventListener("popupshowing", onPopupShowing);
   win.addEventListener("popuphidden", onPopupHidden);
@@ -1098,6 +1354,13 @@ export function installPicks(win) {
     win.removeEventListener("dblclick", onDoubleClick, true);
     win.removeEventListener("contextmenu", onContextMenu, true);
     win.removeEventListener("keydown", onKeyDown);
+    win.removeEventListener("keydown", onLibraryKeyDown, true);
+    win.removeEventListener("drop", onDrop, true);
+    win.removeEventListener("dragend", onDragEnd, true);
+    libraryObserver.disconnect();
+    if (Object.hasOwn(tabDragAndDrop ?? {}, "startTabDrag")) {
+      delete tabDragAndDrop.startTabDrag;
+    }
     win.removeEventListener("click", onEmptySpaceClick);
     win.removeEventListener("popupshowing", onPopupShowing);
     win.removeEventListener("popuphidden", onPopupHidden);
