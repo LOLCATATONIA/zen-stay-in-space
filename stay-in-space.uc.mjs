@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.12";
+const BUILD = "2.0.0-picks.13";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -361,7 +361,8 @@ const STRINGS = {
   clearSelection: "Clear Selection",
   selected: n => `${n} selected`,
   moveToButton: "Move to",
-  clearButton: "Clear selection",
+  clearButton: "Clear",
+  clearTooltip: "Clear selection (Esc)",
 };
 
 function canPick(win) {
@@ -409,6 +410,8 @@ export function installPicks(win) {
   /** In pick order; the anchor is where a Shift+click range starts. */
   const picks = new Set();
   let anchor = null;
+  // The Esc whose reply from a web page is awaited (see onKeyDown).
+  let pendingEsc = null;
 
   const inThisSpace = tab =>
     tab.getAttribute("zen-workspace-id") === gZenWorkspaces.activeWorkspace;
@@ -431,6 +434,7 @@ export function installPicks(win) {
     inThisSpace(tab);
 
   const setPicked = (tab, picked) => {
+    pendingEsc = null;
     if (picked) {
       picks.add(tab);
       tab.setAttribute(PICKED, "true");
@@ -460,6 +464,7 @@ export function installPicks(win) {
   };
 
   const clearPicks = () => {
+    pendingEsc = null;
     for (const tab of picks) {
       tab.removeAttribute(PICKED);
     }
@@ -594,8 +599,19 @@ export function installPicks(win) {
     }
   };
 
-  // Esc clears the picks, unless something else wanted it.
+  // Esc clears the picks, unless something else wanted it. With focus in a
+  // web page, the page gets Esc first: Firefox sends it back afterwards, and
+  // the picks are cleared only if the page didn't cancel it. A page that
+  // closes a dialog on Esc without cancelling it gets both. Esc doesn't clear
+  // while a page loads or is in fullscreen, where it has a job of its own.
+  // A reply only counts for the Esc it answers: same page, same tab in view,
+  // and no change to the picks since.
   const onKeyDown = event => {
+    const reply = event.isReplyEventFromRemoteContent;
+    const pending = pendingEsc;
+    if (!reply) {
+      pendingEsc = null;
+    }
     // The real target, also inside shadow DOM such as the URL bar's.
     const target = event.composedPath?.()[0] ?? event.target;
     const glanceOpen =
@@ -605,14 +621,56 @@ export function installPicks(win) {
       event.key !== "Escape" ||
       !picks.size ||
       event.defaultPrevented ||
-      target?.localName === "browser" ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.metaKey ||
       target?.closest?.("input, textarea, [contenteditable]") ||
       glanceOpen ||
+      document.fullscreenElement ||
+      gBrowser.selectedTab.hasAttribute("busy") ||
       document.querySelector("panel[panelopen]")
     ) {
       return;
     }
+    if (target?.localName === "browser") {
+      if (!reply) {
+        // Firefox may already have asked for the reply for its own use.
+        if (target.isRemoteBrowser) {
+          if (
+            !event.isWaitingReplyFromRemoteContent &&
+            typeof event.requestReplyFromRemoteContent === "function"
+          ) {
+            event.requestReplyFromRemoteContent();
+          }
+          pendingEsc = { browser: target, tab: gBrowser.selectedTab };
+        }
+        return;
+      }
+      pendingEsc = null;
+      if (pending?.browser !== target || pending.tab !== gBrowser.selectedTab) {
+        return;
+      }
+    }
     clearPicks();
+  };
+
+  // A plain click on the empty space below the tabs clears the picks, as in
+  // a file manager. Double-clicking there still opens a new tab.
+  const onEmptySpaceClick = event => {
+    if (
+      picks.size &&
+      event.button === 0 &&
+      event.detail === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.target.classList?.contains("zen-workspace-empty-space")
+    ) {
+      clearPicks();
+    }
   };
 
   // The tab menu. On a picked tab, the mod's own menu replaces Firefox's, so
@@ -942,8 +1000,15 @@ export function installPicks(win) {
     const element = document.createXULElement("hbox");
     element.id = BAR_ID;
     element.setAttribute("align", "center");
+    // The count is part of the Clear target: a bigger, obvious place to click.
     const count = document.createXULElement("label");
     count.className = "stay-in-space-count";
+    count.setAttribute("tooltiptext", STRINGS.clearTooltip);
+    count.addEventListener("click", event => {
+      if (event.button === 0) {
+        clearPicks();
+      }
+    });
     const move = document.createXULElement("toolbarbutton");
     move.className = "stay-in-space-move";
     move.setAttribute("label", STRINGS.moveToButton);
@@ -958,7 +1023,8 @@ export function installPicks(win) {
     move.append(spacesPopup);
     const clear = document.createXULElement("toolbarbutton");
     clear.className = "stay-in-space-clear";
-    clear.setAttribute("tooltiptext", STRINGS.clearButton);
+    clear.setAttribute("label", STRINGS.clearButton);
+    clear.setAttribute("tooltiptext", STRINGS.clearTooltip);
     clear.addEventListener("command", clearPicks);
     if (gZenWorkspaces.getWorkspaces().length < 2) {
       move.hidden = true;
@@ -997,6 +1063,7 @@ export function installPicks(win) {
   win.addEventListener("dblclick", onDoubleClick, true);
   win.addEventListener("contextmenu", onContextMenu, true);
   win.addEventListener("keydown", onKeyDown);
+  win.addEventListener("click", onEmptySpaceClick);
   win.addEventListener("popupshowing", onPopupShowing);
   win.addEventListener("popuphidden", onPopupHidden);
   gBrowser.tabContainer.addEventListener("TabMultiSelect", onNativeSelection);
@@ -1012,6 +1079,7 @@ export function installPicks(win) {
     win.removeEventListener("dblclick", onDoubleClick, true);
     win.removeEventListener("contextmenu", onContextMenu, true);
     win.removeEventListener("keydown", onKeyDown);
+    win.removeEventListener("click", onEmptySpaceClick);
     win.removeEventListener("popupshowing", onPopupShowing);
     win.removeEventListener("popuphidden", onPopupHidden);
     gBrowser.tabContainer.removeEventListener(

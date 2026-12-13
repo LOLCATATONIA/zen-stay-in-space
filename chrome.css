@@ -42,14 +42,20 @@ tab[stay-picked] > .tab-stack > .tab-background {
     display: none;
   }
 
+  & .stay-in-space-count {
+    cursor: default;
+  }
+
+  /* "Clear" as a labelled button, like "Move to". */
   & .stay-in-space-clear {
-    list-style-image: url("chrome://global/skin/icons/close.svg");
-    -moz-context-properties: fill;
-    fill: currentColor;
+    font-weight: 600;
 
     & > .toolbarbutton-icon {
-      width: 12px;
-      height: 12px;
+      display: none;
+    }
+
+    & > .toolbarbutton-text {
+      display: flex !important;
     }
   }
 }
