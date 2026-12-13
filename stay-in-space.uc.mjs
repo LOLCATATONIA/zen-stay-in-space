@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.16";
+const BUILD = "2.0.0-picks.17";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -434,6 +434,12 @@ export function installPicks(win) {
   const librarySection = () =>
     document.querySelector("zen-library-spaces-section");
   const libraryOpen = () => !!library()?.hasAttribute("open");
+  // An open menu or panel takes Esc for itself. Gecko marks an open menu's
+  // button, not the menu, so the popup's own state is checked.
+  const popupOpen = () =>
+    [...document.querySelectorAll("menupopup, panel")].some(
+      popup => popup.state === "open" || popup.state === "showing"
+    );
   const isCopy = element => !!element?.hasAttribute?.(LIBRARY_COPY);
   const copyOf = tab => librarySection()?.copyForTab?.(tab) ?? null;
   const isPickable = tab =>
@@ -566,7 +572,8 @@ export function installPicks(win) {
         tab &&
         parentOf(tab) === tab &&
         !order.includes(tab) &&
-        (each.checkVisibility?.() ?? true) &&
+        // Zen collapses a folder by squeezing its rows, not hiding them.
+        each.getBoundingClientRect().height > 0 &&
         isLibraryPickable(tab)
       ) {
         order.push(tab);
@@ -721,7 +728,7 @@ export function installPicks(win) {
       glanceOpen ||
       document.fullscreenElement ||
       gBrowser.selectedTab.hasAttribute("busy") ||
-      document.querySelector("panel[panelopen]")
+      popupOpen()
     ) {
       return;
     }
@@ -957,8 +964,8 @@ export function installPicks(win) {
     }
   };
 
-  // Actions. Each acts on the picks still open, visible and in this space,
-  // then clears them.
+  // Actions. Each acts on the picks still open and pickable (in this space,
+  // or in any space from the Library), then clears them.
   const movePicks = async workspaceID => {
     const tabs = pickedTabs();
     const inLibrary = libraryOpen();
@@ -1104,10 +1111,10 @@ export function installPicks(win) {
       bar.setAttribute("in-library", "true");
       const offset =
         content.getBoundingClientRect().left - lib.getBoundingClientRect().left;
-      bar.style.insetInlineStart = `${Math.round(offset) + 24}px`;
+      bar.style.left = `${Math.round(offset) + 24}px`;
     } else if (bar.hasAttribute("in-library") || !bar.isConnected) {
       bar.removeAttribute("in-library");
-      bar.style.removeProperty("inset-inline-start");
+      bar.style.removeProperty("left");
       barAnchor()?.before(bar);
     }
   };
@@ -1183,12 +1190,15 @@ export function installPicks(win) {
     return element;
   };
 
-  // Picks belong to the space they were made in.
   // Picks belong to the space they were made in, but in the Library every
   // space is in view, so a space switch there keeps them.
   const onSpaceChange = () => {
     try {
-      updateBar();
+      if (libraryOpen()) {
+        updateBar();
+      } else {
+        clearPicks();
+      }
     } catch (error) {
       console.error("Stay in Space:", error);
     }
@@ -1223,9 +1233,23 @@ export function installPicks(win) {
       event.altKey ||
       event.shiftKey ||
       event.metaKey ||
-      target?.closest?.("input, textarea, [contenteditable]") ||
-      document.querySelector("panel[panelopen], menupopup[open]")
+      target?.closest?.("input, textarea, [contenteditable]")
     ) {
+      return;
+    }
+    // With a menu open, Esc closes just that menu: the Library would close
+    // on the same press and end the picks. Stopping the press keeps it from
+    // the menu too, so the innermost open menu is closed here.
+    if (popupOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      const open = [...document.querySelectorAll("menupopup, panel")].filter(
+        popup => popup.state === "open"
+      );
+      const innermost = open.findLast(
+        popup => !open.some(other => other !== popup && popup.contains(other))
+      );
+      innermost?.hidePopup();
       return;
     }
     event.preventDefault();
@@ -1284,7 +1308,8 @@ export function installPicks(win) {
         : element;
       const copy = copyOf(tab);
       const copyShown = gBrowser.isTabGroupLabel(element) ? copy?.group : copy;
-      shown.push(copyShown?.isConnected ? copyShown : element);
+      const real = gBrowser.isTabGroupLabel(element) ? element.group : element;
+      shown.push(copyShown?.isConnected ? copyShown : real);
     }
     const [, offsetX, offsetY] = strip.originalDragImageArgs;
     strip._tempDragImageParent?.remove();
@@ -1292,8 +1317,13 @@ export function installPicks(win) {
     strip.originalDragImageArgs = [image, offsetX, offsetY];
     event.dataTransfer.setDragImage(image, offsetX, offsetY);
   };
+  const hadOwnStartTabDrag = Object.hasOwn(
+    tabDragAndDrop ?? {},
+    "startTabDrag"
+  );
+  let startTabDragWrapper = null;
   if (typeof originalStartTabDrag === "function") {
-    tabDragAndDrop.startTabDrag = function (event, item, ...args) {
+    startTabDragWrapper = function (event, item, ...args) {
       const result = originalStartTabDrag.call(this, event, item, ...args);
       try {
         extendLibraryDrag(this, event, item, args[0]);
@@ -1303,6 +1333,7 @@ export function installPicks(win) {
       }
       return result;
     };
+    tabDragAndDrop.startTabDrag = startTabDragWrapper;
   }
   // The picks end once they've been dropped in the Library.
   const onDrop = event => {
@@ -1358,8 +1389,16 @@ export function installPicks(win) {
     win.removeEventListener("drop", onDrop, true);
     win.removeEventListener("dragend", onDragEnd, true);
     libraryObserver.disconnect();
-    if (Object.hasOwn(tabDragAndDrop ?? {}, "startTabDrag")) {
-      delete tabDragAndDrop.startTabDrag;
+    // Undone only if nothing wrapped it again since.
+    if (
+      startTabDragWrapper &&
+      tabDragAndDrop.startTabDrag === startTabDragWrapper
+    ) {
+      if (hadOwnStartTabDrag) {
+        tabDragAndDrop.startTabDrag = originalStartTabDrag;
+      } else {
+        delete tabDragAndDrop.startTabDrag;
+      }
     }
     win.removeEventListener("click", onEmptySpaceClick);
     win.removeEventListener("popupshowing", onPopupShowing);
