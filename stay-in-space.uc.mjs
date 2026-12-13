@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.19";
+const BUILD = "2.0.0-picks.20";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -442,6 +442,14 @@ export function installPicks(win) {
     );
   const isCopy = element => !!element?.hasAttribute?.(LIBRARY_COPY);
   const copyOf = tab => librarySection()?.copyForTab?.(tab) ?? null;
+  // Zen rebuilds only the card of the space a tab moved to, so the card it
+  // left would still show it: after a move from the Library, every card is
+  // rebuilt.
+  const refreshLibrary = () => {
+    if (libraryOpen()) {
+      librarySection()?.refreshStripsNow?.();
+    }
+  };
   const isPickable = tab =>
     gBrowser.isTab(tab) &&
     !isCopy(tab) &&
@@ -987,6 +995,7 @@ export function installPicks(win) {
       gZenWorkspaces.updateTabsContainers?.();
     }
     clearPicks();
+    refreshLibrary();
   };
 
   // Zen may split copies of some tabs (pinned ones next to unpinned ones), so
@@ -1052,6 +1061,7 @@ export function installPicks(win) {
     } else {
       create();
     }
+    refreshLibrary();
   };
 
   const addPicksToFolder = folder => {
