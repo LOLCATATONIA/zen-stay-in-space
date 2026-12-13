@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.10";
+const BUILD = "2.0.0-picks.11";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -490,14 +490,11 @@ export function installPicks(win) {
   const pickRange = tab => {
     startPicking();
     prune();
-    // The tabs as shown: tabs in collapsed folders and sections are left out.
-    const pinnedCollapsed =
-      !!gZenWorkspaces.activeWorkspaceElement?.hasCollapsedPinnedTabs;
+    // The tabs as shown: Zen's visibleTabs leaves out tabs in collapsed
+    // folders and in a collapsed pinned section, except the ones it still
+    // shows there, such as the tab in view.
     const order = gBrowser.visibleTabs.filter(
-      tab =>
-        isPickable(tab) &&
-        !(tab.pinned && pinnedCollapsed) &&
-        (tab.checkVisibility?.() ?? true)
+      tab => isPickable(tab) && (tab.checkVisibility?.() ?? true)
     );
     const from = anchor ? order.indexOf(anchor) : -1;
     const to = order.indexOf(tab);
