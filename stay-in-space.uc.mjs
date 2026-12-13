@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.20";
+const BUILD = "2.0.0-picks.21";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -443,13 +443,10 @@ export function installPicks(win) {
   const isCopy = element => !!element?.hasAttribute?.(LIBRARY_COPY);
   const copyOf = tab => librarySection()?.copyForTab?.(tab) ?? null;
   // Zen rebuilds only the card of the space a tab moved to, so the card it
-  // left would still show it: after a move from the Library, every card is
-  // rebuilt.
-  const refreshLibrary = () => {
-    if (libraryOpen()) {
-      librarySection()?.refreshStripsNow?.();
-    }
-  };
+  // left would still show it, even one built while the Library was closed.
+  // After a move every card is rebuilt; with the Library closed that only
+  // empties them, and they're built fresh when it opens.
+  const refreshLibrary = () => librarySection()?.refreshStripsNow?.();
   const isPickable = tab =>
     gBrowser.isTab(tab) &&
     !isCopy(tab) &&
@@ -877,15 +874,16 @@ export function installPicks(win) {
       menu.append(separator());
     }
 
-    // A split view is shown, so it's made in the space in view; a folder can
-    // be made in any space that holds all the picks.
+    // A split view is shown, so it's made in the space in view, and so is a
+    // pinned tab (Zen pins into that space): both need every tab in it. A
+    // folder can be made in any space that holds all the picks.
     const allHere = tabs.every(inThisSpace);
     const folderSpace = spaceOfAll(tabs);
     const split = splitList(tabs);
     menu.append(
       item(STRINGS.splitView, () => splitPicks(split), {
         disabled:
-          !allHere ||
+          !split.every(inThisSpace) ||
           !win.gZenViewSplitter.canSplit ||
           split.length < 2 ||
           split.length > MAX_SPLIT_TABS,
@@ -922,8 +920,10 @@ export function installPicks(win) {
 
     const allPinned = tabs.every(tab => tab.pinned);
     menu.append(
-      item(allPinned ? STRINGS.unpin(n) : STRINGS.pin(n), () =>
-        pinPicks(!allPinned)
+      item(
+        allPinned ? STRINGS.unpin(n) : STRINGS.pin(n),
+        () => pinPicks(!allPinned),
+        { disabled: !allHere }
       )
     );
     if (typeof gBrowser.explicitUnloadTabs === "function") {
