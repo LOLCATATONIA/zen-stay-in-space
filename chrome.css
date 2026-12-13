@@ -1,10 +1,11 @@
 /* Stay in Space: how selected ("picked") tabs and the selection bar look.
- * The tab in view keeps Zen's own fill; a picked tab gets a ring in its own
- * text colour, which stays readable on every theme and space gradient.
- * Sine loads this as a user sheet, so the ring needs !important. */
+ * The tab in view keeps Zen's own fill; a picked tab gets a dashed outline
+ * and no fill, so it never looks like the tab in view. The outline is in the
+ * tab's own text colour, which stays readable on every theme and space
+ * gradient. Sine loads this as a user sheet, so it needs !important. */
 
 tab[stay-picked] > .tab-stack > .tab-background {
-  outline: 1.5px solid color-mix(in srgb, currentColor 80%, transparent) !important;
+  outline: 1.5px dashed color-mix(in srgb, currentColor 85%, transparent) !important;
   outline-offset: -1.5px !important;
 }
 
