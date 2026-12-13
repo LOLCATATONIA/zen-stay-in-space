@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.17";
+const BUILD = "2.0.0-picks.19";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -869,8 +869,10 @@ export function installPicks(win) {
       menu.append(separator());
     }
 
-    // Split views and folders are made in the space in view.
+    // A split view is shown, so it's made in the space in view; a folder can
+    // be made in any space that holds all the picks.
     const allHere = tabs.every(inThisSpace);
+    const folderSpace = spaceOfAll(tabs);
     const split = splitList(tabs);
     menu.append(
       item(STRINGS.splitView, () => splitPicks(split), {
@@ -883,16 +885,17 @@ export function installPicks(win) {
     );
     if (typeof win.gZenFolders?.createFolder === "function") {
       menu.append(
-        item(STRINGS.newFolder, () => folderPicks(), { disabled: !allHere })
+        item(STRINGS.newFolder, () => folderPicks(), {
+          disabled: !folderSpace,
+        })
       );
       const folders = (gBrowser.tabGroups ?? []).filter(
         group =>
           group?.isZenFolder &&
           !group.isLiveFolder &&
-          group.getAttribute("zen-workspace-id") ===
-            gZenWorkspaces.activeWorkspace
+          group.getAttribute("zen-workspace-id") === folderSpace
       );
-      if (folders.length && allHere) {
+      if (folders.length && folderSpace) {
         const folderMenu = document.createXULElement("menu");
         folderMenu.setAttribute("label", STRINGS.moveToFolder);
         const folderPopup = document.createXULElement("menupopup");
@@ -999,8 +1002,18 @@ export function installPicks(win) {
     }
   };
 
+  /** The space all these tabs are in, or null if they're in several. */
+  const spaceOfAll = tabs => {
+    const spaces = new Set(
+      tabs.map(tab => tab.getAttribute("zen-workspace-id"))
+    );
+    return spaces.size === 1 ? [...spaces][0] : null;
+  };
+
   // Like Zen's own New Folder: the folder takes the place of the tab that
-  // was right-clicked.
+  // was right-clicked, in the picks' space. From the Library, which closes
+  // when a tab opens (a folder starts with an empty tab), it stays open, and
+  // the folder isn't renamed in place: the sidebar is behind the Library.
   const folderPicks = () => {
     const { gZenFolders } = win;
     const tabs = pickedTabs();
@@ -1016,12 +1029,29 @@ export function installPicks(win) {
       !trigger.group?.hasAttribute("split-view-group") &&
       (typeof gZenFolders.canDropElement !== "function" ||
         gZenFolders.canDropElement({ isZenFolder: true }, trigger));
+    const workspaceId = spaceOfAll(tabs);
+    if (!workspaceId) {
+      return;
+    }
+    const inLibrary = libraryOpen();
+    // Zen pins the tabs first, which moves them to the pinned section of the
+    // space in view. For a folder in another space, a neighbour would then be
+    // in the wrong space, so Zen places it in that space's pinned section.
+    const here = workspaceId === gZenWorkspaces.activeWorkspace;
     clearPicks();
-    gZenFolders.createFolder(tabs, {
-      insertAfter: canInsertBefore ? null : trigger.group,
-      insertBefore: canInsertBefore ? trigger : null,
-      renameFolder: true,
-    });
+    const create = () =>
+      gZenFolders.createFolder(tabs, {
+        insertAfter: !here || canInsertBefore ? null : trigger.group,
+        insertBefore: here && canInsertBefore ? trigger : null,
+        renameFolder: !inLibrary,
+        workspaceId,
+      });
+    const lib = library();
+    if (inLibrary && typeof lib?.keepOpenWhile === "function") {
+      lib.keepOpenWhile(create);
+    } else {
+      create();
+    }
   };
 
   const addPicksToFolder = folder => {
