@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.14";
+const BUILD = "2.0.0-picks.15";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -333,9 +333,8 @@ function installAll(win) {
 const PICKED = "stay-picked";
 const PICKS_UNINSTALL = Symbol.for("zen-stay-in-space-picks");
 const CTRL_PICKS_PREF = "stay-in-space.ctrl-click-picks";
-// How often the user has selected two or more tabs; the hint stops after a few.
-const MULTI_COUNT_PREF = "stay-in-space.multi-selections";
-const HINT_UNTIL = 3;
+// A Sine setting: the hint on the bar when one tab is selected.
+const HINT_PREF = "stay-in-space.show-hint";
 const MENU_ID = "stay-in-space-picks-menu";
 const SELECT_ITEM_ID = "stay-in-space-select-tab";
 const BAR_ID = "stay-in-space-picks-bar";
@@ -977,19 +976,10 @@ export function installPicks(win) {
   };
 
   // The bar above the sidebar's footer: "3 selected · Move to · Clear". With
-  // one tab selected, a hint below says how to add more, until the user has
-  // selected several tabs a few times.
+  // one tab selected, a hint below says how to add more, unless turned off.
   let bar = null;
-  let lastSize = 0;
   const updateBar = () => {
     prune();
-    if (lastSize < 2 && picks.size >= 2) {
-      const count = Services.prefs.getIntPref(MULTI_COUNT_PREF, 0);
-      if (count < HINT_UNTIL) {
-        Services.prefs.setIntPref(MULTI_COUNT_PREF, count + 1);
-      }
-    }
-    lastSize = picks.size;
     if (!picks.size) {
       bar?.remove();
       bar = null;
@@ -1003,8 +993,7 @@ export function installPicks(win) {
         picks.size
       );
       bar.querySelector(".stay-in-space-hint").hidden =
-        picks.size !== 1 ||
-        Services.prefs.getIntPref(MULTI_COUNT_PREF, 0) >= HINT_UNTIL;
+        picks.size !== 1 || !Services.prefs.getBoolPref(HINT_PREF, true);
     }
   };
   const createBar = () => {
@@ -1053,7 +1042,12 @@ export function installPicks(win) {
     hint.textContent = STRINGS.hint(
       win.AppConstants?.platform === "macosx" ? "⌘" : "Ctrl"
     );
-    row.append(count, move, clear);
+    // The buttons move to a line of their own in a narrow sidebar.
+    const actions = document.createXULElement("hbox");
+    actions.className = "stay-in-space-actions";
+    actions.setAttribute("align", "center");
+    actions.append(move, clear);
+    row.append(count, actions);
     element.append(row, hint);
     anchorElement.before(element);
     return element;

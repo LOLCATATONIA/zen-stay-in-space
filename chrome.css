@@ -17,21 +17,20 @@ tab[stay-picked] > .tab-stack > .tab-background {
   font-size: 12px;
   white-space: nowrap;
 
+  /* In a narrow sidebar the buttons wrap to a line of their own, on the
+   * right, so neither "N selected" nor the buttons get cut off. */
   & .stay-in-space-row {
-    gap: 2px;
+    flex-wrap: wrap;
   }
 
-  /* In a narrow sidebar, "N selected" gives way first, not the buttons. */
   & .stay-in-space-count {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
     margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
-  & .stay-in-space-row > toolbarbutton {
-    flex-shrink: 0;
+  & .stay-in-space-actions {
+    gap: 2px;
+    margin-inline-start: auto;
   }
 
   & toolbarbutton {
