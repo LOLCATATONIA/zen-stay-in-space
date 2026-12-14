@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.24";
+const BUILD = "2.0.0-picks.25";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -64,6 +64,25 @@ async function moveAndFollow(win, tabs, workspaceID, onMoved = () => {}) {
   await gZenWorkspaces.changeWorkspace(
     gZenWorkspaces.getWorkspaces().find(space => space.uuid === workspaceID)
   );
+}
+
+/**
+ * Firefox marks one tab for the keyboard. With the tab in view in another
+ * space, as after a move that stays in this space, nothing in this space is
+ * selected, and while a tab is still marked Firefox then fails on every
+ * click on a tab, which no longer views it. The mark is taken off then, and
+ * also when it's left on a tab of another space.
+ */
+function clearStrayKeyboardFocus(tabContainer) {
+  const marked = tabContainer.ariaFocusedItem;
+  if (
+    marked &&
+    (!tabContainer.selectedItem ||
+      !tabContainer.ariaFocusableItems?.includes(marked))
+  ) {
+    marked.classList.remove("tablist-keyboard-focus");
+    marked.removeAttribute("id");
+  }
 }
 
 /** Zen's own version of this feature, if this Zen has it. */
@@ -160,7 +179,14 @@ function installAll(win) {
     startPicks();
   }
   win.Services.prefs.addObserver(MULTISELECT_PREF, picksPrefObserver);
-  const removePicks = () => {
+  // Checked on every press, before Firefox's own handling, as a move can
+  // finish after its own events and Zen's moves can do the same.
+  const onPressClearStrayFocus = () =>
+    clearStrayKeyboardFocus(gBrowser.tabContainer);
+  win.addEventListener("mousedown", onPressClearStrayFocus, true);
+  // Everything above goes on every path below.
+  const removeCommon = () => {
+    win.removeEventListener("mousedown", onPressClearStrayFocus, true);
     win.Services.prefs.removeObserver(MULTISELECT_PREF, picksPrefObserver);
     stopPicks();
   };
@@ -181,7 +207,7 @@ function installAll(win) {
       defaults.getBoolPref(NATIVE_PREF);
     defaults.setBoolPref(NATIVE_PREF, true);
     const uninstall = () => {
-      removePicks();
+      removeCommon();
       delete win[STATE];
       if (!otherWindows().length) {
         defaults.setBoolPref(NATIVE_PREF, nativeDefault);
@@ -201,7 +227,7 @@ function installAll(win) {
       "Stay in Space: moving tabs isn't supported in this version of Zen, so it moves as Zen does."
     );
     const uninstall = () => {
-      removePicks();
+      removeCommon();
       delete win[STATE];
     };
     win[STATE] = {
@@ -336,7 +362,7 @@ function installAll(win) {
   gZenFolders.changeFolderToSpace = changeFolderToSpace;
 
   const uninstall = () => {
-    removePicks();
+    removeCommon();
     folderSpacesPopup.removeEventListener("command", onFolderMenuCommand, true);
     folderSpacesPopup.removeEventListener("command", afterFolderMenuCommand);
     if (gZenWorkspaces.changeTabWorkspace === changeTabWorkspace) {
@@ -482,22 +508,6 @@ export function installPicks(win) {
   // After a move every card is rebuilt; with the Library closed that only
   // empties them, and they're built fresh when it opens.
   const refreshLibrary = () => librarySection()?.refreshStripsNow?.();
-  // Firefox marks the tab that has keyboard focus, often the tab in view.
-  // Moved to another space from the Library, the tab in view is gone from
-  // this space's tabs while still marked, and Firefox then fails on every
-  // click on a tab, which no longer views it. A mark left on a tab of
-  // another space is taken off.
-  const clearStrayKeyboardFocus = () => {
-    const marked = gBrowser.tabContainer.ariaFocusedItem;
-    if (marked && !gBrowser.tabContainer.ariaFocusableItems?.includes(marked)) {
-      marked.classList.remove("tablist-keyboard-focus");
-      marked.removeAttribute("id");
-    }
-  };
-  const afterMove = () => {
-    refreshLibrary();
-    clearStrayKeyboardFocus();
-  };
   const isPickable = tab =>
     gBrowser.isTab(tab) &&
     !isCopy(tab) &&
@@ -1046,7 +1056,7 @@ export function installPicks(win) {
       gZenWorkspaces.updateTabsContainers?.();
     }
     clearPicks();
-    afterMove();
+    refreshLibrary();
   };
 
   // Zen may split copies of some tabs (pinned ones next to unpinned ones), so
@@ -1112,7 +1122,7 @@ export function installPicks(win) {
     } else {
       create();
     }
-    afterMove();
+    refreshLibrary();
   };
 
   const addPicksToFolder = folder => {
@@ -1438,10 +1448,7 @@ export function installPicks(win) {
   const onDrop = event => {
     if (draggingPicks && librarySection()?.contains(event.target)) {
       draggingPicks = false;
-      win.setTimeout(() => {
-        clearPicks();
-        clearStrayKeyboardFocus();
-      }, 0);
+      win.setTimeout(clearPicks, 0);
     }
   };
   const onDragEnd = () => {
