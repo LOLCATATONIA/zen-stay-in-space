@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.32";
+const BUILD = "2.0.0-picks.33";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -1426,7 +1426,11 @@ export function installPicks(win) {
       if (folders.length) {
         folderPopup.append(separator());
       }
-      folderPopup.append(item(STRINGS.newFolder, () => folderPicks()));
+      // A folder can be named "New Folder" too: this item is told apart by its
+      // action.
+      folderPopup.append(
+        item(STRINGS.newFolder, () => folderPicks(), { action: "newfolder" })
+      );
       folderMenu.append(folderPopup);
       menu.append(folderMenu);
     }
