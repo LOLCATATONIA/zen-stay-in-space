@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.30";
+const BUILD = "2.0.0-picks.31";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -671,10 +671,17 @@ export function installPicks(win) {
       !gZenWorkspaces.isSpaceLocked?.(space)
     );
   };
+  // The space the sidebar's picks were made in. Zen tells of a space switch
+  // only once its animation is over, after a pick in the new space may have
+  // been made already.
+  let picksSpace = null;
   const canKeep = tab => isPickable(tab) || isLibraryPickable(tab);
 
   const setPicked = (tab, picked) => {
     pendingEsc = null;
+    if (picked && !libraryOpen()) {
+      picksSpace = gZenWorkspaces.activeWorkspace;
+    }
     if (picked) {
       picks.add(tab);
       tab.setAttribute(PICKED, "true");
@@ -728,6 +735,7 @@ export function installPicks(win) {
     }
     picks.clear();
     anchor = null;
+    picksSpace = null;
     updateBar();
   };
 
@@ -878,10 +886,25 @@ export function installPicks(win) {
       "input, textarea, [contenteditable], .tab-reset-pin-button"
     ) &&
     gBrowser.isTab(event.target.closest?.("tab"));
+  // Firefox keeps the tab in view from taking keyboard focus when it's
+  // pressed, so the page keeps it; a press kept from Firefox does the same.
+  // Firefox lets go again on mouseup, which isn't stopped.
+  const stopPress = event => {
+    event.stopPropagation();
+    const tab = event.target.closest?.("tab");
+    if (tab?.selected) {
+      tab.style.MozUserFocus = "ignore";
+    }
+  };
   const onMouseDown = event => {
+    // A sidebar drag whose dragend never came (a drop in another window, say)
+    // still lends the picks to Firefox: end it.
+    if (draggingInSidebar) {
+      endSidebarDrag();
+    }
     pressedTab = gestureTab(event);
     if (pressedTab || blocksPress(event)) {
-      event.stopPropagation();
+      stopPress(event);
     } else if (
       picks.size &&
       event.button === 0 &&
@@ -890,7 +913,7 @@ export function installPicks(win) {
     ) {
       // Zen's own Ctrl/Shift+click on this button runs as usual; only
       // Firefox's selection, which would end the picks, is kept out.
-      event.stopPropagation();
+      stopPress(event);
     }
   };
   const onClick = event => {
@@ -1069,7 +1092,13 @@ export function installPicks(win) {
         /* disableCurrent = */ !inLibrary
       );
       // In the Library the picks may come from several spaces: only a space
-      // that already holds them all is left out.
+      // that already holds them all is left out. Zen on Linux always
+      // disables the space in view, so its marks are undone first.
+      if (inLibrary) {
+        for (const name of ["disabled", "checked", "type"]) {
+          spaceItem.removeAttribute(name);
+        }
+      }
       if (
         inLibrary &&
         tabs.every(tab => tab.getAttribute("zen-workspace-id") === space.uuid)
@@ -1105,7 +1134,7 @@ export function installPicks(win) {
     // Why Split View is off, if it is: the first reason that applies.
     const splitOff = !win.gZenViewSplitter.canSplit
       ? STRINGS.notAvailable
-      : split.length < 2
+      : split.length < 2 || (withViewed && viewed.hasAttribute("zen-empty-tab"))
         ? STRINGS.selectAnother
         : withViewed && viewed.hasAttribute("zen-essential")
           ? STRINGS.notWithEssential
@@ -1123,7 +1152,18 @@ export function installPicks(win) {
           : withViewed
             ? STRINGS.splitWithCurrent
             : STRINGS.splitView,
-        () => splitPicks(split),
+        () => {
+          // The picks can change while the menu is open: check again.
+          const tabs = splitList(pickedTabs());
+          if (
+            tabs.length >= 2 &&
+            tabs.length <= MAX_SPLIT_TABS &&
+            tabs.every(inThisSpace) &&
+            !tabs.some(tab => tab.hasAttribute("zen-empty-tab"))
+          ) {
+            splitPicks(tabs);
+          }
+        },
         { disabled: !!splitOff, action: "split" }
       )
     );
@@ -1397,8 +1437,14 @@ export function installPicks(win) {
 
   const closePicks = () => {
     const tabs = pickedTabs();
+    const inLibrary = libraryOpen();
     clearPicks();
-    gBrowser.removeTabs(tabs);
+    // From the Library the picks can be as many as the tabs in view without
+    // being those tabs: Firefox would take that as closing the window.
+    gBrowser.removeTabs(
+      tabs,
+      inLibrary ? { closeWindowWithLastTab: false } : {}
+    );
   };
 
   // The bar above the sidebar's footer: "3 selected · Move to · Clear". With
@@ -1444,6 +1490,8 @@ export function installPicks(win) {
       bar.querySelector(".stay-in-space-count").textContent = STRINGS.selected(
         picks.size
       );
+      bar.querySelector(".stay-in-space-move").hidden =
+        gZenWorkspaces.getWorkspaces().length < 2;
       bar.querySelector(".stay-in-space-hint").hidden =
         picks.size !== 1 || !Services.prefs.getBoolPref(HINT_PREF, true);
     }
@@ -1496,9 +1544,12 @@ export function installPicks(win) {
 
   // Picks belong to the space they were made in, but in the Library every
   // space is in view, so a space switch there keeps them.
-  const onSpaceChange = () => {
+  const onSpaceChange = ({ workspace } = {}) => {
     try {
       if (libraryOpen()) {
+        updateBar();
+      } else if (picksSpace && picksSpace === workspace?.uuid) {
+        // Picked in the new space during the switch: those stay.
         updateBar();
       } else {
         clearPicks();
@@ -1511,6 +1562,11 @@ export function installPicks(win) {
   // space in view end.
   const libraryObserver = new win.MutationObserver(() => {
     try {
+      // Picks kept from the Library don't count as made in a space: the
+      // next space switch ends them, also one the Library's closing makes.
+      if (!libraryOpen()) {
+        picksSpace = null;
+      }
       updateBar();
     } catch (error) {
       console.error("Stay in Space:", error);
@@ -1680,14 +1736,24 @@ export function installPicks(win) {
       win.setTimeout(clearPicks, 0);
     }
   };
+  const endSidebarDrag = () => {
+    draggingInSidebar = false;
+    gBrowser.clearMultiSelectedTabs();
+  };
+  // Firefox's own dragend runs after this one and may still need the lent
+  // selection: dropped outside the window, all of it goes to a new window.
   const onDragEnd = event => {
     draggingPicks = false;
     if (draggingInSidebar) {
-      draggingInSidebar = false;
-      gBrowser.clearMultiSelectedTabs();
-      if (event.dataTransfer?.dropEffect !== "none") {
-        clearPicks();
-      }
+      const dropped = event.dataTransfer?.dropEffect !== "none";
+      win.setTimeout(() => {
+        if (draggingInSidebar) {
+          endSidebarDrag();
+        }
+        if (dropped) {
+          clearPicks();
+        }
+      }, 0);
     }
   };
   const onTabClose = event => {
@@ -1725,6 +1791,9 @@ export function installPicks(win) {
   gZenWorkspaces.addChangeListeners(onSpaceChange);
 
   const uninstall = () => {
+    if (draggingInSidebar) {
+      endSidebarDrag();
+    }
     win.removeEventListener("mousedown", onMouseDown, true);
     win.removeEventListener("click", onClick, true);
     win.removeEventListener("dblclick", onDoubleClick, true);
