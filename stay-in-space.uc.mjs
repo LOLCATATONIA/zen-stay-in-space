@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.31";
+const BUILD = "2.0.0-picks.32";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -409,51 +409,44 @@ function installAll(win) {
   folderSpacesPopup.addEventListener("command", onFolderMenuCommand, true);
   folderSpacesPopup.addEventListener("command", afterFolderMenuCommand);
 
-  const originalChangeFolderToSpace = gZenFolders.changeFolderToSpace;
-  const changeFolderToSpace = function (folder, workspaceId, options = {}) {
-    const fromMenu = movingFromMenu;
-    movingFromMenu = false;
-    let stay = false;
-    try {
-      stay =
-        fromMenu &&
-        !options.hasDndSwitch &&
-        folder.getAttribute("zen-workspace-id") != workspaceId &&
-        !shouldFollow(win, folder.tabs);
-    } catch (error) {
-      console.error("Stay in Space:", error);
-    }
-    if (!stay) {
-      return originalChangeFolderToSpace.call(
-        this,
-        folder,
-        workspaceId,
-        options
-      );
-    }
+  // The Library shows a card per space, made of copies of the real tabs and
+  // folders. Zen rebuilds only the card a moved folder lands in.
+  const librarySection = () =>
+    document.querySelector("zen-library-spaces-section");
+  const libraryOpen = () =>
+    !!document.querySelector("zen-library")?.hasAttribute("open");
+  const refreshLibrary = () => librarySection()?.refreshStripsNow?.();
 
+  // Moves a folder to another space without going there. `place` is "first"
+  // or "end" of the space's pinned tabs, where folders live, or an item
+  // there to go before.
+  const moveFolderToSpace = (folder, workspaceId, place) => {
+    const from = folder.getAttribute("zen-workspace-id");
     const pinnedTabsContainer =
       gZenWorkspaces.workspaceElement(workspaceId).pinnedTabsContainer;
-    // Put the folder first in the target's pinned tabs.
     const firstItem = [...pinnedTabsContainer.children].find(
       item => gBrowser.isTab(item) || gBrowser.isTabGroup(item)
     );
     const start = pinnedTabsContainer.querySelector(
       ":scope > .space-fake-collapsible-start"
     );
+    const anchor =
+      place === "first"
+        ? (firstItem ?? start?.nextSibling ?? pinnedTabsContainer.lastChild)
+        : place?.parentNode === pinnedTabsContainer
+          ? place
+          : pinnedTabsContainer.lastChild;
     const { lastSelectedWorkspaceTabs } = gZenWorkspaces;
     gBrowser.zenHandleTabMove(folder, () => {
-      pinnedTabsContainer.insertBefore(
-        folder,
-        firstItem ?? start?.nextSibling ?? pinnedTabsContainer.lastChild
-      );
+      pinnedTabsContainer.insertBefore(folder, anchor);
       for (const tab of folder.tabs) {
         // This sets the space for the folder and any subfolder in it.
         tab.setAttribute("zen-workspace-id", workspaceId);
         tab.group.setAttribute("zen-workspace-id", workspaceId);
         gBrowser.TabStateFlusher.flush(tab.linkedBrowser);
-        if (lastSelectedWorkspaceTabs[workspaceId] === tab) {
-          delete lastSelectedWorkspaceTabs[workspaceId];
+        // The space it left mustn't go back to a tab that isn't there.
+        if (lastSelectedWorkspaceTabs[from] === tab) {
+          delete lastSelectedWorkspaceTabs[from];
         }
       }
       folder.dispatchEvent(
@@ -467,8 +460,220 @@ function installAll(win) {
     );
     gBrowser.clearMultiSelectedTabs();
     gZenWorkspaces.updateTabsContainers();
+    refreshLibrary();
+  };
+
+  const originalChangeFolderToSpace = gZenFolders.changeFolderToSpace;
+  const changeFolderToSpace = function (folder, workspaceId, options = {}) {
+    const fromMenu = movingFromMenu;
+    movingFromMenu = false;
+    let stay = false;
+    try {
+      // From the Library nothing switches space, as with its tab moves.
+      stay =
+        fromMenu &&
+        !options.hasDndSwitch &&
+        folder.getAttribute("zen-workspace-id") != workspaceId &&
+        (libraryOpen() || !shouldFollow(win, folder.tabs));
+    } catch (error) {
+      console.error("Stay in Space:", error);
+    }
+    if (!stay) {
+      return originalChangeFolderToSpace.call(
+        this,
+        folder,
+        workspaceId,
+        options
+      );
+    }
+    moveFolderToSpace(folder, workspaceId, "first");
     return undefined;
   };
+
+  // "Change Space" offers every space but the folder's own. Zen on Linux
+  // always disables the space in view instead, so a folder elsewhere can't
+  // come to it. This runs after Zen has filled the menu.
+  const folderActions = document.getElementById("zenFolderActions");
+  // Also when the submenu opens, in case Zen fills it again then.
+  const onFolderActionsShowing = event => {
+    const trigger = folderActions.triggerNode ?? event.explicitOriginalTarget;
+    const folder = trigger?.closest?.("zen-folder");
+    const own = folder?.getAttribute("zen-workspace-id");
+    if (!own) {
+      return;
+    }
+    for (const spaceItem of folderSpacesPopup.children) {
+      const id = spaceItem.getAttribute("zen-workspace-id");
+      if (id) {
+        spaceItem.removeAttribute("checked");
+        spaceItem.removeAttribute("type");
+        spaceItem.toggleAttribute("disabled", id === own);
+      }
+    }
+  };
+
+  // Dragging a folder in the Library to another space's card moves it there,
+  // to where it's dropped among the pinned tabs. Zen's Library drags only
+  // tabs, so the mod starts and drops these drags itself.
+  let draggedFolder = null;
+  const tabDrag = () => gBrowser.tabContainer.tabDragAndDrop;
+  // The folder this drag carries, if it's the mod's own folder drag: a lost
+  // dragend mustn't make a later drag look like one.
+  const folderDragOf = event =>
+    draggedFolder &&
+    event.dataTransfer?.mozGetDataAt("application/x-moz-tabbrowser-tab", 0) ===
+      draggedFolder.labelElement
+      ? draggedFolder
+      : null;
+  const folderDropAt = event => {
+    const strip = event.target?.closest?.(".zen-library-space-tabs");
+    const uuid = strip?.closest(".zen-library-space")?.dataset.uuid;
+    if (
+      !uuid ||
+      uuid === draggedFolder.getAttribute("zen-workspace-id") ||
+      gZenWorkspaces.isSpaceLocked?.(uuid)
+    ) {
+      return null;
+    }
+    const top = strip.getBoundingClientRect().top - strip.scrollTop;
+    const pinned = strip.querySelector(".zen-workspace-pinned-tabs-section");
+    const rows = [...(pinned?.children ?? [])].filter(
+      row =>
+        ["tab", "zen-folder", "tab-group", "tab-split-view-wrapper"].includes(
+          row.localName
+        ) && row.getBoundingClientRect().height > 0
+    );
+    for (const row of rows) {
+      const box =
+        row.localName === "zen-folder"
+          ? (row.querySelector(":scope > .tab-group-label-container") ?? row)
+          : row;
+      const rect = box.getBoundingClientRect();
+      if (event.clientY < rect.top + rect.height / 2) {
+        return {
+          uuid,
+          strip,
+          before: librarySection()?.realElementFor?.(row) ?? null,
+          offset: rect.top - top,
+        };
+      }
+    }
+    const last = rows.at(-1)?.getBoundingClientRect();
+    return {
+      uuid,
+      strip,
+      before: null,
+      offset: last
+        ? last.bottom - top
+        : (pinned?.getBoundingClientRect().top ?? top) - top,
+    };
+  };
+  const onLibraryDragStart = event => {
+    draggedFolder = null;
+    const target =
+      event.target?.nodeType === win.Node.TEXT_NODE
+        ? event.target.parentElement
+        : event.target;
+    const label = target?.closest?.(
+      ".zen-library-space-tabs .tab-group-label-container"
+    );
+    const copy = label?.parentElement;
+    const folder = copy && librarySection()?.realElementFor?.(copy);
+    // Only a real folder: not a copy, nor the image of one a drag left.
+    if (
+      !folder?.isZenFolder ||
+      !folder.labelElement ||
+      !gBrowser.tabContainer.contains(folder)
+    ) {
+      return;
+    }
+    event.stopPropagation();
+    tabDrag().startTabDrag(event, folder.labelElement, {
+      fromTabList: true,
+      dragImageSource: copy,
+      armLanding: false,
+    });
+    draggedFolder = folder;
+    // The copy can be rebuilt mid-drag, so the window listens too.
+    copy.addEventListener("dragend", onFolderDragEnd, { once: true });
+  };
+  const onLibraryDragOver = event => {
+    if (!folderDragOf(event)) {
+      return;
+    }
+    const at = folderDropAt(event);
+    if (!at) {
+      tabDrag().clearDragOverVisuals();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "move";
+    const inset = 14;
+    tabDrag()._placeDropIndicator?.({
+      parent: at.strip,
+      left: inset,
+      width: at.strip.getBoundingClientRect().width - 2 * inset,
+      top: at.offset,
+    });
+  };
+  const onLibraryDrop = event => {
+    if (!folderDragOf(event)) {
+      return;
+    }
+    const at = folderDropAt(event);
+    if (!at) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const folder = draggedFolder;
+    tabDrag().clearDragOverVisuals();
+    try {
+      moveFolderToSpace(folder, at.uuid, at.before ?? "end");
+    } catch (error) {
+      console.error("Stay in Space:", error);
+    }
+  };
+  // A folder dragged from the Library is dropped only on its cards: the
+  // sidebar would place it as one of its own drags.
+  const onFolderDragElsewhere = event => {
+    const target = event.target;
+    if (
+      folderDragOf(event) &&
+      !(target instanceof win.Node && libraryElement?.contains(target))
+    ) {
+      event.stopPropagation();
+    }
+  };
+  // As Zen's Library does for its own drags: the drag began on a copy, out of
+  // the tab strip's sight, so the strip is told it ended. A dragend the strip
+  // sees itself, on the folder's real label, it handles itself.
+  const onFolderDragEnd = event => {
+    if (!draggedFolder) {
+      return;
+    }
+    // Another drag's end (a lost dragend left the folder set) isn't ours.
+    const ours = folderDragOf(event);
+    draggedFolder = null;
+    if (!ours) {
+      return;
+    }
+    const target = event.target;
+    if (
+      !(target instanceof win.Node) ||
+      !gBrowser.tabContainer.contains(target)
+    ) {
+      try {
+        tabDrag().handle_dragend(event);
+      } catch (error) {
+        console.error("Stay in Space:", error);
+      }
+    }
+    tabDrag().clearDragOverVisuals();
+    refreshLibrary();
+  };
+  const libraryElement = document.querySelector("zen-library");
 
   // Zen's own methods live on the classes' prototypes, so deleting ours
   // restores them. Don't install if that ever stops being true.
@@ -482,6 +687,13 @@ function installAll(win) {
   }
   gZenWorkspaces.changeTabWorkspace = changeTabWorkspace;
   gZenFolders.changeFolderToSpace = changeFolderToSpace;
+  folderActions?.addEventListener("popupshowing", onFolderActionsShowing);
+  libraryElement?.addEventListener("dragstart", onLibraryDragStart, true);
+  libraryElement?.addEventListener("dragover", onLibraryDragOver, true);
+  libraryElement?.addEventListener("drop", onLibraryDrop, true);
+  win.addEventListener("dragend", onFolderDragEnd, true);
+  win.addEventListener("dragover", onFolderDragElsewhere, true);
+  win.addEventListener("drop", onFolderDragElsewhere, true);
 
   const uninstall = () => {
     removeCommon();
@@ -493,6 +705,13 @@ function installAll(win) {
     if (gZenFolders.changeFolderToSpace === changeFolderToSpace) {
       delete gZenFolders.changeFolderToSpace;
     }
+    folderActions?.removeEventListener("popupshowing", onFolderActionsShowing);
+    libraryElement?.removeEventListener("dragstart", onLibraryDragStart, true);
+    libraryElement?.removeEventListener("dragover", onLibraryDragOver, true);
+    libraryElement?.removeEventListener("drop", onLibraryDrop, true);
+    win.removeEventListener("dragend", onFolderDragEnd, true);
+    win.removeEventListener("dragover", onFolderDragElsewhere, true);
+    win.removeEventListener("drop", onFolderDragElsewhere, true);
     delete win[STATE];
   };
   win[STATE] = {
@@ -1653,6 +1872,10 @@ export function installPicks(win) {
   };
   const extendLibraryDrag = (strip, event, item, options) => {
     draggingPicks = false;
+    // A folder moves as itself, whatever picks are in it.
+    if (gBrowser.isTabGroupLabel(item) && item.group?.isZenFolder) {
+      return;
+    }
     const source = options?.dragImageSource;
     if (!options?.fromTabList || !isCopy(source) || !item?._dragData) {
       return;
