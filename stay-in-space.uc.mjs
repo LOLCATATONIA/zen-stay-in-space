@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.22";
+const BUILD = "2.0.0-picks.23";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -447,6 +447,22 @@ export function installPicks(win) {
   // After a move every card is rebuilt; with the Library closed that only
   // empties them, and they're built fresh when it opens.
   const refreshLibrary = () => librarySection()?.refreshStripsNow?.();
+  // Firefox marks the tab that has keyboard focus, often the tab in view.
+  // Moved to another space from the Library, the tab in view is gone from
+  // this space's tabs while still marked, and Firefox then fails on every
+  // click on a tab, which no longer views it. A mark left on a tab of
+  // another space is taken off.
+  const clearStrayKeyboardFocus = () => {
+    const marked = gBrowser.tabContainer.ariaFocusedItem;
+    if (marked && !gBrowser.tabContainer.ariaFocusableItems?.includes(marked)) {
+      marked.classList.remove("tablist-keyboard-focus");
+      marked.removeAttribute("id");
+    }
+  };
+  const afterMove = () => {
+    refreshLibrary();
+    clearStrayKeyboardFocus();
+  };
   const isPickable = tab =>
     gBrowser.isTab(tab) &&
     !isCopy(tab) &&
@@ -995,7 +1011,7 @@ export function installPicks(win) {
       gZenWorkspaces.updateTabsContainers?.();
     }
     clearPicks();
-    refreshLibrary();
+    afterMove();
   };
 
   // Zen may split copies of some tabs (pinned ones next to unpinned ones), so
@@ -1061,7 +1077,7 @@ export function installPicks(win) {
     } else {
       create();
     }
-    refreshLibrary();
+    afterMove();
   };
 
   const addPicksToFolder = folder => {
@@ -1387,7 +1403,10 @@ export function installPicks(win) {
   const onDrop = event => {
     if (draggingPicks && librarySection()?.contains(event.target)) {
       draggingPicks = false;
-      win.setTimeout(clearPicks, 0);
+      win.setTimeout(() => {
+        clearPicks();
+        clearStrayKeyboardFocus();
+      }, 0);
     }
   };
   const onDragEnd = () => {
