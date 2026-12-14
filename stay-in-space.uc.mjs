@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.27";
+const BUILD = "2.0.0-picks.28";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -1006,6 +1006,10 @@ export function installPicks(win) {
   };
   const separator = () => document.createXULElement("menuseparator");
 
+  // The folder a tab is in, also when the tab is in a split view there.
+  const folderOf = tab =>
+    tab.group?.hasAttribute("split-view-group") ? tab.group.group : tab.group;
+
   const splitList = tabs => {
     const viewed = viewedTab();
     return tabs.length === 1 && tabs[0] !== viewed ? [viewed, tabs[0]] : tabs;
@@ -1073,31 +1077,40 @@ export function installPicks(win) {
       })
     );
     if (typeof win.gZenFolders?.createFolder === "function") {
-      menu.append(
-        item(STRINGS.newFolder, () => folderPicks(), {
-          disabled: !folderSpace,
-        })
-      );
-      const folders = (gBrowser.tabGroups ?? []).filter(
-        group =>
-          group?.isZenFolder &&
-          !group.isLiveFolder &&
-          group.getAttribute("zen-workspace-id") === folderSpace
-      );
-      if (folders.length && folderSpace) {
-        const folderMenu = document.createXULElement("menu");
-        folderMenu.setAttribute("label", STRINGS.moveToFolder);
-        const folderPopup = document.createXULElement("menupopup");
-        for (const folder of folders) {
-          const folderItem = item(folder.label, () => addPicksToFolder(folder));
-          if (folder.iconURL) {
-            folderItem.setAttribute("image", folder.iconURL);
-          }
-          folderPopup.append(folderItem);
-        }
-        folderMenu.append(folderPopup);
-        menu.append(folderMenu);
+      // As Zen's own: the folders, then New Folder. A folder that already
+      // holds every pick isn't offered; one holding some takes the rest.
+      // Folders hold tabs of one space, and none takes live folder items.
+      const folders = folderSpace
+        ? (gBrowser.tabGroups ?? []).filter(
+            group =>
+              group?.isZenFolder &&
+              !group.isLiveFolder &&
+              group.getAttribute("zen-workspace-id") === folderSpace &&
+              !tabs.every(tab => folderOf(tab) === group)
+          )
+        : [];
+      const folderMenu = document.createXULElement("menu");
+      folderMenu.setAttribute("label", STRINGS.moveToFolder);
+      if (
+        !folderSpace ||
+        tabs.some(tab => tab.hasAttribute("zen-live-folder-item-id"))
+      ) {
+        folderMenu.setAttribute("disabled", "true");
       }
+      const folderPopup = document.createXULElement("menupopup");
+      for (const folder of folders) {
+        const folderItem = item(folder.label, () => addPicksToFolder(folder));
+        if (folder.iconURL) {
+          folderItem.setAttribute("image", folder.iconURL);
+        }
+        folderPopup.append(folderItem);
+      }
+      if (folders.length) {
+        folderPopup.append(separator());
+      }
+      folderPopup.append(item(STRINGS.newFolder, () => folderPicks()));
+      folderMenu.append(folderPopup);
+      menu.append(folderMenu);
     }
     menu.append(separator());
 
@@ -1249,7 +1262,7 @@ export function installPicks(win) {
   };
 
   const addPicksToFolder = folder => {
-    const tabs = pickedTabs().filter(tab => tab.group !== folder);
+    const tabs = pickedTabs().filter(tab => folderOf(tab) !== folder);
     clearPicks();
     folder.addTabs(tabs);
   };
