@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.28";
+const BUILD = "2.0.0-picks.29";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -720,14 +720,20 @@ export function installPicks(win) {
     updateBar();
   };
 
-  // Picks and Firefox's selection never exist at the same time.
+  // Picks and Firefox's selection never exist at the same time, except
+  // while picks are dragged in the sidebar (see lendPicksToFirefox).
+  let draggingInSidebar = false;
   const startPicking = () => {
     if (gBrowser.multiSelectedTabsCount > 0) {
       gBrowser.clearMultiSelectedTabs();
     }
   };
   const onNativeSelection = () => {
-    if (picks.size && gBrowser.multiSelectedTabsCount > 0) {
+    if (
+      picks.size &&
+      gBrowser.multiSelectedTabsCount > 0 &&
+      !draggingInSidebar
+    ) {
       clearPicks();
     }
   };
@@ -1508,6 +1514,26 @@ export function installPicks(win) {
   const tabDragAndDrop = gBrowser.tabContainer.tabDragAndDrop;
   const originalStartTabDrag = tabDragAndDrop?.startTabDrag;
   let draggingPicks = false;
+  // Dragging a picked tab in the sidebar takes all the picks along, as
+  // Firefox does with its own selection. For the drag the picks become that
+  // selection, so Firefox gathers and moves them all, and views the dragged
+  // tab, as it does. Dropped, they end; a drag given up keeps them.
+  const lendPicksToFirefox = (item, options) => {
+    if (
+      options?.fromTabList ||
+      isCopy(item) ||
+      !gBrowser.isTab(item) ||
+      !picks.has(item) ||
+      picks.size < 2
+    ) {
+      return false;
+    }
+    draggingInSidebar = true;
+    for (const tab of pickedTabs()) {
+      gBrowser.addToMultiSelectedTabs(tab);
+    }
+    return true;
+  };
   const extendLibraryDrag = (strip, event, item, options) => {
     draggingPicks = false;
     const source = options?.dragImageSource;
@@ -1569,6 +1595,12 @@ export function installPicks(win) {
   let startTabDragWrapper = null;
   if (typeof originalStartTabDrag === "function") {
     startTabDragWrapper = function (event, item, ...args) {
+      draggingInSidebar = false;
+      try {
+        lendPicksToFirefox(item, args[0]);
+      } catch (error) {
+        console.error("Stay in Space:", error);
+      }
       const result = originalStartTabDrag.call(this, event, item, ...args);
       try {
         extendLibraryDrag(this, event, item, args[0]);
@@ -1587,8 +1619,15 @@ export function installPicks(win) {
       win.setTimeout(clearPicks, 0);
     }
   };
-  const onDragEnd = () => {
+  const onDragEnd = event => {
     draggingPicks = false;
+    if (draggingInSidebar) {
+      draggingInSidebar = false;
+      gBrowser.clearMultiSelectedTabs();
+      if (event.dataTransfer?.dropEffect !== "none") {
+        clearPicks();
+      }
+    }
   };
   const onTabClose = event => {
     if (picks.has(event.target)) {
