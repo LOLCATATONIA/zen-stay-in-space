@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.25";
+const BUILD = "2.0.0-picks.26";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -1080,10 +1080,47 @@ export function installPicks(win) {
     return spaces.size === 1 ? [...spaces][0] : null;
   };
 
+  // In the Library the sidebar is hidden, so a new folder is named on its
+  // copy in the card, with Zen's own editor, and the name goes to the folder
+  // itself. A card can be rebuilt while the name is typed (after a change to
+  // a tab in that space); the editor then moves to the new copy and keeps
+  // what was typed.
+  const renameInLibrary = (folder, tab, typed = null) => {
+    const label = copyOf(tab)?.closest("zen-folder")?.labelElement;
+    if (!label || !win.gZenTabRenamer) {
+      return;
+    }
+    label.onRenameFinished = name => folder.labelElement.onRenameFinished(name);
+    win.gZenTabRenamer.start({ target: label, explicit: true });
+    const input = document.getElementById("tab-label-input");
+    if (input?.previousSibling !== label) {
+      return;
+    }
+    if (typed !== null) {
+      input.value = typed;
+    }
+    const observer = new win.MutationObserver(() => {
+      if (input.isConnected) {
+        return;
+      }
+      observer.disconnect();
+      // Gone without Enter, Esc or a click elsewhere, which end it.
+      if (!document.documentElement.hasAttribute("zen-renaming-tab")) {
+        return;
+      }
+      // Zen's editor ends on Esc; it would otherwise wait on a copy that's gone.
+      input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+      if (libraryOpen() && folder.isConnected) {
+        renameInLibrary(folder, tab, input.value);
+      }
+    });
+    observer.observe(librarySection(), { childList: true, subtree: true });
+  };
+
   // Like Zen's own New Folder: the folder takes the place of the tab that
-  // was right-clicked, in the picks' space. From the Library, which closes
-  // when a tab opens (a folder starts with an empty tab), it stays open, and
-  // the folder isn't renamed in place: the sidebar is behind the Library.
+  // was right-clicked, in the picks' space, and is named right away. From
+  // the Library, which closes when a tab opens (a folder starts with an
+  // empty tab), it stays open, and the folder is named in its card.
   const folderPicks = () => {
     const { gZenFolders } = win;
     const tabs = pickedTabs();
@@ -1117,12 +1154,16 @@ export function installPicks(win) {
         workspaceId,
       });
     const lib = library();
+    let folder = null;
     if (inLibrary && typeof lib?.keepOpenWhile === "function") {
-      lib.keepOpenWhile(create);
+      lib.keepOpenWhile(() => (folder = create()));
     } else {
-      create();
+      folder = create();
     }
     refreshLibrary();
+    if (inLibrary && folder) {
+      renameInLibrary(folder, tabs[0]);
+    }
   };
 
   const addPicksToFolder = folder => {
