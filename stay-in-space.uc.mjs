@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.21";
+const BUILD = "2.0.0-picks.22";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -1263,6 +1263,14 @@ export function installPicks(win) {
   // Library listens on the document, so this runs before it.
   const onLibraryKeyDown = event => {
     const target = event.composedPath?.()[0] ?? event.target;
+    // Zen closes the Library on Esc from a text field too, the address bar
+    // say, which has the focus on a new tab; it leaves only a field of its
+    // own other than the search box alone. Esc in the address bar's open
+    // results is left to the address bar.
+    const field = target?.closest?.("input, textarea, [contenteditable]");
+    const fieldKeepsEsc = field?.closest("zen-library")
+      ? !field.closest(".zen-library-search-box")
+      : !!field && !!win.gURLBar?.view?.isOpen;
     if (
       event.key !== "Escape" ||
       !picks.size ||
@@ -1273,7 +1281,7 @@ export function installPicks(win) {
       event.altKey ||
       event.shiftKey ||
       event.metaKey ||
-      target?.closest?.("input, textarea, [contenteditable]")
+      fieldKeepsEsc
     ) {
       return;
     }
