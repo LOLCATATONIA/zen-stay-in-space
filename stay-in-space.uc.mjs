@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.29";
+const BUILD = "2.0.0-picks.30";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -537,6 +537,17 @@ const STRINGS = {
   moveTo: n => `Move ${tabCount(n)} to`,
   moveAndGoTo: n => `Move ${tabCount(n)} and Go to`,
   splitView: "Split View",
+  splitWithCurrent: "Split with Current Tab",
+  // Shown after a disabled item's label: why it's off.
+  why: (label, reason) => `${label} (${reason})`,
+  notAvailable: "not available here",
+  selectAnother: "select another tab",
+  notWithEssential: "not with an Essential",
+  currentTabElsewhere: "current tab is in another space",
+  currentSpaceOnly: "current space only",
+  upToSplit: n => `up to ${n} tabs`,
+  oneSpaceOnly: "one space only",
+  notLiveFolder: "not for live folder tabs",
   newFolder: "New Folder",
   moveToFolder: "Move to Folder",
   pin: n => `Pin ${tabCount(n)}`,
@@ -854,9 +865,22 @@ export function installPicks(win) {
     return tab;
   };
   let pressedTab = null;
+  // While there are picks, a Ctrl/Shift+click on a tab that can't be picked
+  // (an Essential) does nothing: Firefox would start its own selection on
+  // the press, which ends the picks. Its click does nothing with Ctrl or
+  // Shift held, so only the press is kept from it.
+  const blocksPress = event =>
+    picks.size > 0 &&
+    event.button === 0 &&
+    !event.altKey &&
+    (event.getModifierState("Accel") || event.shiftKey) &&
+    !event.target.closest?.(
+      "input, textarea, [contenteditable], .tab-reset-pin-button"
+    ) &&
+    gBrowser.isTab(event.target.closest?.("tab"));
   const onMouseDown = event => {
     pressedTab = gestureTab(event);
-    if (pressedTab) {
+    if (pressedTab || blocksPress(event)) {
       event.stopPropagation();
     } else if (
       picks.size &&
@@ -997,9 +1021,12 @@ export function installPicks(win) {
     }
   };
 
-  const item = (label, command, { disabled = false } = {}) => {
+  const item = (label, command, { disabled = false, action = null } = {}) => {
     const element = document.createXULElement("menuitem");
     element.setAttribute("label", label);
+    if (action) {
+      element.dataset.action = action;
+    }
     if (disabled) {
       element.setAttribute("disabled", "true");
     }
@@ -1073,14 +1100,32 @@ export function installPicks(win) {
     const allHere = tabs.every(inThisSpace);
     const folderSpace = spaceOfAll(tabs);
     const split = splitList(tabs);
+    const viewed = viewedTab();
+    const withViewed = split.length === 2 && split[0] === viewed && n === 1;
+    // Why Split View is off, if it is: the first reason that applies.
+    const splitOff = !win.gZenViewSplitter.canSplit
+      ? STRINGS.notAvailable
+      : split.length < 2
+        ? STRINGS.selectAnother
+        : withViewed && viewed.hasAttribute("zen-essential")
+          ? STRINGS.notWithEssential
+          : withViewed && !inThisSpace(viewed)
+            ? STRINGS.currentTabElsewhere
+            : !split.every(inThisSpace)
+              ? STRINGS.currentSpaceOnly
+              : split.length > MAX_SPLIT_TABS
+                ? STRINGS.upToSplit(MAX_SPLIT_TABS)
+                : null;
     menu.append(
-      item(STRINGS.splitView, () => splitPicks(split), {
-        disabled:
-          !split.every(inThisSpace) ||
-          !win.gZenViewSplitter.canSplit ||
-          split.length < 2 ||
-          split.length > MAX_SPLIT_TABS,
-      })
+      item(
+        splitOff
+          ? STRINGS.why(STRINGS.splitView, splitOff)
+          : withViewed
+            ? STRINGS.splitWithCurrent
+            : STRINGS.splitView,
+        () => splitPicks(split),
+        { disabled: !!splitOff, action: "split" }
+      )
     );
     if (typeof win.gZenFolders?.createFolder === "function") {
       // As Zen's own: the folders, then New Folder. A folder that already
@@ -1096,11 +1141,19 @@ export function installPicks(win) {
           )
         : [];
       const folderMenu = document.createXULElement("menu");
-      folderMenu.setAttribute("label", STRINGS.moveToFolder);
-      if (
-        !folderSpace ||
-        tabs.some(tab => tab.hasAttribute("zen-live-folder-item-id"))
-      ) {
+      folderMenu.dataset.action = "folder";
+      const folderOff = !folderSpace
+        ? STRINGS.oneSpaceOnly
+        : tabs.some(tab => tab.hasAttribute("zen-live-folder-item-id"))
+          ? STRINGS.notLiveFolder
+          : null;
+      folderMenu.setAttribute(
+        "label",
+        folderOff
+          ? STRINGS.why(STRINGS.moveToFolder, folderOff)
+          : STRINGS.moveToFolder
+      );
+      if (folderOff) {
         folderMenu.setAttribute("disabled", "true");
       }
       const folderPopup = document.createXULElement("menupopup");
@@ -1121,23 +1174,29 @@ export function installPicks(win) {
     menu.append(separator());
 
     const allPinned = tabs.every(tab => tab.pinned);
+    const pinLabel = allPinned ? STRINGS.unpin(n) : STRINGS.pin(n);
     menu.append(
       item(
-        allPinned ? STRINGS.unpin(n) : STRINGS.pin(n),
+        allHere ? pinLabel : STRINGS.why(pinLabel, STRINGS.currentSpaceOnly),
         () => pinPicks(!allPinned),
-        { disabled: !allHere }
+        { disabled: !allHere, action: "pin" }
       )
     );
     if (typeof gBrowser.explicitUnloadTabs === "function") {
-      menu.append(item(STRINGS.unload(n), () => unloadPicks()));
+      menu.append(
+        item(STRINGS.unload(n), () => unloadPicks(), { action: "unload" })
+      );
     }
     const copyable = shareableLinks(tabs).links.length;
     menu.append(
       item(STRINGS.copyLinks(copyable || n), () => copyPicks(), {
         disabled: !copyable,
+        action: "copy",
       })
     );
-    menu.append(item(STRINGS.close(n), () => closePicks()));
+    menu.append(
+      item(STRINGS.close(n), () => closePicks(), { action: "close" })
+    );
     menu.append(separator());
     menu.append(
       item(STRINGS.deselectTab, () => {
@@ -1168,7 +1227,16 @@ export function installPicks(win) {
     }
     selectItem = item(STRINGS.selectTab, () => togglePick(tab));
     selectItem.id = SELECT_ITEM_ID;
-    tabContextMenu.prepend(selectItem);
+    // Next to Firefox's Select All Tabs, which can be in a submenu instead.
+    const neighbour = [
+      document.getElementById("context_selectAllTabs"),
+      document.getElementById("context_tabToolsSeparator"),
+    ].find(each => each?.parentNode === tabContextMenu && !each.hidden);
+    if (neighbour) {
+      neighbour.before(selectItem);
+    } else {
+      tabContextMenu.prepend(selectItem);
+    }
   };
   const onPopupHidden = event => {
     if (event.target === tabContextMenu) {
@@ -1178,7 +1246,8 @@ export function installPicks(win) {
   };
 
   // Actions. Each acts on the picks still open and pickable (in this space,
-  // or in any space from the Library), then clears them.
+  // or in any space from the Library), then clears them, except Copy Links,
+  // which changes no tab.
   const movePicks = async workspaceID => {
     const tabs = pickedTabs();
     const inLibrary = libraryOpen();
@@ -1316,7 +1385,6 @@ export function installPicks(win) {
 
   const copyPicks = () => {
     const { BrowserUtils, links } = shareableLinks(pickedTabs());
-    clearPicks();
     if (!links.length) {
       return;
     }
@@ -1389,15 +1457,8 @@ export function installPicks(win) {
     const row = document.createXULElement("hbox");
     row.className = "stay-in-space-row";
     row.setAttribute("align", "center");
-    // The count is part of the Clear target: a bigger, obvious place to click.
     const count = document.createXULElement("label");
     count.className = "stay-in-space-count";
-    count.setAttribute("tooltiptext", STRINGS.clearTooltip);
-    count.addEventListener("click", event => {
-      if (event.button === 0) {
-        clearPicks();
-      }
-    });
     const move = document.createXULElement("toolbarbutton");
     move.className = "stay-in-space-move";
     move.setAttribute("label", STRINGS.moveToButton);
