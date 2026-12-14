@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.26";
+const BUILD = "2.0.0-picks.27";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -83,6 +83,126 @@ function clearStrayKeyboardFocus(tabContainer) {
     marked.classList.remove("tablist-keyboard-focus");
     marked.removeAttribute("id");
   }
+}
+
+/**
+ * Zen renames a tab or folder with an editor in place of its name. In the
+ * Library, which shows them as copies, two things go wrong:
+ * - Renaming a folder there (Rename Folder, or New Folder) edits it in the
+ *   sidebar, behind the Library, so nothing seems to happen. The editor is
+ *   moved to the folder's copy, and the name goes to the folder itself.
+ * - A card is rebuilt when a tab in its space changes, and an editor in it
+ *   goes too, without the Enter, Esc or click elsewhere that ends it. Zen
+ *   then waits on it, and no rename works again until a restart. So any
+ *   editor that goes is ended; on a folder's copy it opens again on the new
+ *   copy, with what was typed.
+ * A copy has its original's id with "-copy" added.
+ */
+function installRenames(win) {
+  const { document } = win;
+  const library = () => document.querySelector("zen-library");
+  const libraryOpen = () => !!library()?.hasAttribute("open");
+  const isCopy = element => !!element?.closest("[zen-library-copy]");
+  const copyOf = folder => {
+    const copy = document.getElementById(`${folder.id}-copy`);
+    return library()?.contains(copy) ? copy : null;
+  };
+  const originalOf = copy =>
+    copy.id.endsWith("-copy")
+      ? document.getElementById(copy.id.slice(0, -"-copy".length))
+      : null;
+  // Zen's editor ends without renaming when it loses focus, as on a click
+  // elsewhere (an Esc would reach the Library too, which closes on it).
+  const end = input => {
+    if (document.activeElement === input) {
+      input.blur();
+    } else {
+      input.dispatchEvent(new win.FocusEvent("blur"));
+    }
+  };
+  const editCopy = (folder, typed) => {
+    const label = copyOf(folder)?.labelElement;
+    if (!label || !libraryOpen()) {
+      return;
+    }
+    win.gZenTabRenamer?.start({ target: label, explicit: true });
+    const input = document.getElementById("tab-label-input");
+    if (input?.previousSibling === label && typed !== null) {
+      input.value = typed;
+    }
+  };
+
+  let observer = null;
+  const watch = (input, folder) => {
+    observer?.disconnect();
+    observer = new win.MutationObserver(() => {
+      if (input.isConnected) {
+        return;
+      }
+      observer.disconnect();
+      observer = null;
+      // Enter, Esc and a click elsewhere end the editing before it goes.
+      if (
+        !document.documentElement.hasAttribute("zen-renaming-tab") ||
+        document.getElementById("tab-label-input")
+      ) {
+        return;
+      }
+      end(input);
+      if (folder?.isConnected) {
+        editCopy(folder, input.value);
+      }
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  };
+
+  // Every rename starts here: a double-click, Rename Folder, New Folder.
+  const renamer = win.gZenTabRenamer;
+  if (!renamer || Object.hasOwn(renamer, "start")) {
+    return () => {};
+  }
+  const zenStart = renamer.start;
+  const start = function (...args) {
+    const result = zenStart.apply(this, args);
+    const input = document.getElementById("tab-label-input");
+    if (input && document.documentElement.hasAttribute("zen-renaming-tab")) {
+      started(input);
+    }
+    return result;
+  };
+  const started = input => {
+    const label = input.previousSibling;
+    const folder = label?.classList?.contains("tab-group-label")
+      ? label.closest("zen-folder")
+      : null;
+    if (folder && !isCopy(folder) && libraryOpen()) {
+      // Once the Library shows the folder (a new one, after this).
+      win.setTimeout(() => {
+        if (input.isConnected && copyOf(folder)) {
+          const typed =
+            input.value === input._originalValue ? null : input.value;
+          end(input);
+          editCopy(folder, typed);
+        }
+      }, 0);
+    }
+    const original = folder && isCopy(folder) ? originalOf(folder) : null;
+    if (original?.isZenFolder) {
+      label.onRenameFinished = name =>
+        original.labelElement.onRenameFinished(name);
+    }
+    watch(input, original);
+  };
+  renamer.start = start;
+  return () => {
+    if (renamer.start === start) {
+      delete renamer.start;
+    }
+    observer?.disconnect();
+  };
 }
 
 /** Zen's own version of this feature, if this Zen has it. */
@@ -184,8 +304,10 @@ function installAll(win) {
   const onPressClearStrayFocus = () =>
     clearStrayKeyboardFocus(gBrowser.tabContainer);
   win.addEventListener("mousedown", onPressClearStrayFocus, true);
+  const uninstallRenames = installRenames(win);
   // Everything above goes on every path below.
   const removeCommon = () => {
+    uninstallRenames();
     win.removeEventListener("mousedown", onPressClearStrayFocus, true);
     win.Services.prefs.removeObserver(MULTISELECT_PREF, picksPrefObserver);
     stopPicks();
@@ -1080,47 +1202,11 @@ export function installPicks(win) {
     return spaces.size === 1 ? [...spaces][0] : null;
   };
 
-  // In the Library the sidebar is hidden, so a new folder is named on its
-  // copy in the card, with Zen's own editor, and the name goes to the folder
-  // itself. A card can be rebuilt while the name is typed (after a change to
-  // a tab in that space); the editor then moves to the new copy and keeps
-  // what was typed.
-  const renameInLibrary = (folder, tab, typed = null) => {
-    const label = copyOf(tab)?.closest("zen-folder")?.labelElement;
-    if (!label || !win.gZenTabRenamer) {
-      return;
-    }
-    label.onRenameFinished = name => folder.labelElement.onRenameFinished(name);
-    win.gZenTabRenamer.start({ target: label, explicit: true });
-    const input = document.getElementById("tab-label-input");
-    if (input?.previousSibling !== label) {
-      return;
-    }
-    if (typed !== null) {
-      input.value = typed;
-    }
-    const observer = new win.MutationObserver(() => {
-      if (input.isConnected) {
-        return;
-      }
-      observer.disconnect();
-      // Gone without Enter, Esc or a click elsewhere, which end it.
-      if (!document.documentElement.hasAttribute("zen-renaming-tab")) {
-        return;
-      }
-      // Zen's editor ends on Esc; it would otherwise wait on a copy that's gone.
-      input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
-      if (libraryOpen() && folder.isConnected) {
-        renameInLibrary(folder, tab, input.value);
-      }
-    });
-    observer.observe(librarySection(), { childList: true, subtree: true });
-  };
-
   // Like Zen's own New Folder: the folder takes the place of the tab that
   // was right-clicked, in the picks' space, and is named right away. From
   // the Library, which closes when a tab opens (a folder starts with an
-  // empty tab), it stays open, and the folder is named in its card.
+  // empty tab), it stays open, and the folder is named in its card (see
+  // installRenames).
   const folderPicks = () => {
     const { gZenFolders } = win;
     const tabs = pickedTabs();
@@ -1150,20 +1236,16 @@ export function installPicks(win) {
       gZenFolders.createFolder(tabs, {
         insertAfter: !here || canInsertBefore ? null : trigger.group,
         insertBefore: here && canInsertBefore ? trigger : null,
-        renameFolder: !inLibrary,
+        renameFolder: true,
         workspaceId,
       });
     const lib = library();
-    let folder = null;
     if (inLibrary && typeof lib?.keepOpenWhile === "function") {
-      lib.keepOpenWhile(() => (folder = create()));
+      lib.keepOpenWhile(create);
     } else {
-      folder = create();
+      create();
     }
     refreshLibrary();
-    if (inLibrary && folder) {
-      renameInLibrary(folder, tabs[0]);
-    }
   };
 
   const addPicksToFolder = folder => {
