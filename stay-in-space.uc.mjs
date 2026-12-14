@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.23";
+const BUILD = "2.0.0-picks.24";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -123,14 +123,48 @@ function installAll(win) {
 
   // Picks work on their own, so they come first and on every path below.
   // Sine keeps one unload function per window, so each path returns one
-  // function that removes everything.
-  let uninstallPicks = () => {};
-  try {
-    uninstallPicks = installPicks(win);
-  } catch (error) {
-    console.error("Stay in Space couldn't add tab selection:", error);
+  // function that removes everything. They're on unless turned off in the
+  // mod's settings, which takes effect at once; off, the mod works as its
+  // first version did, and Ctrl+click is Firefox's own selection again.
+  const noPicks = () => {};
+  let uninstallPicks = noPicks;
+  const startPicks = () => {
+    if (uninstallPicks !== noPicks) {
+      return;
+    }
+    try {
+      uninstallPicks = installPicks(win);
+    } catch (error) {
+      console.error("Stay in Space couldn't add tab selection:", error);
+    }
+    win[PICKS_UNINSTALL] = uninstallPicks;
+  };
+  const stopPicks = () => {
+    const stop = uninstallPicks;
+    uninstallPicks = noPicks;
+    stop();
+    delete win[PICKS_UNINSTALL];
+  };
+  const picksWanted = () =>
+    win.Services.prefs.getBoolPref(MULTISELECT_PREF, true);
+  const picksPrefObserver = {
+    observe() {
+      if (picksWanted()) {
+        startPicks();
+      } else {
+        stopPicks();
+      }
+    },
+  };
+  if (picksWanted()) {
+    startPicks();
   }
-  win[PICKS_UNINSTALL] = uninstallPicks;
+  win.Services.prefs.addObserver(MULTISELECT_PREF, picksPrefObserver);
+  const removePicks = () => {
+    win.Services.prefs.removeObserver(MULTISELECT_PREF, picksPrefObserver);
+    stopPicks();
+  };
+  const pickedTabs = () => uninstallPicks.pickedTabs?.() ?? [];
 
   // If Zen has this built in, turn it on for as long as the mod is enabled.
   // Only the default value changes, so nothing is written to the profile.
@@ -147,7 +181,7 @@ function installAll(win) {
       defaults.getBoolPref(NATIVE_PREF);
     defaults.setBoolPref(NATIVE_PREF, true);
     const uninstall = () => {
-      uninstallPicks();
+      removePicks();
       delete win[STATE];
       if (!otherWindows().length) {
         defaults.setBoolPref(NATIVE_PREF, nativeDefault);
@@ -157,7 +191,7 @@ function installAll(win) {
       uninstall,
       nativeDefault,
       build: BUILD,
-      pickedTabs: uninstallPicks.pickedTabs,
+      pickedTabs,
     };
     return uninstall;
   }
@@ -167,13 +201,13 @@ function installAll(win) {
       "Stay in Space: moving tabs isn't supported in this version of Zen, so it moves as Zen does."
     );
     const uninstall = () => {
-      uninstallPicks();
+      removePicks();
       delete win[STATE];
     };
     win[STATE] = {
       uninstall,
       build: BUILD,
-      pickedTabs: uninstallPicks.pickedTabs,
+      pickedTabs,
     };
     return uninstall;
   };
@@ -302,7 +336,7 @@ function installAll(win) {
   gZenFolders.changeFolderToSpace = changeFolderToSpace;
 
   const uninstall = () => {
-    uninstallPicks();
+    removePicks();
     folderSpacesPopup.removeEventListener("command", onFolderMenuCommand, true);
     folderSpacesPopup.removeEventListener("command", afterFolderMenuCommand);
     if (gZenWorkspaces.changeTabWorkspace === changeTabWorkspace) {
@@ -316,7 +350,7 @@ function installAll(win) {
   win[STATE] = {
     uninstall,
     build: BUILD,
-    pickedTabs: uninstallPicks.pickedTabs,
+    pickedTabs,
   };
   return uninstall;
 }
@@ -332,6 +366,7 @@ function installAll(win) {
 
 const PICKED = "stay-picked";
 const PICKS_UNINSTALL = Symbol.for("zen-stay-in-space-picks");
+const MULTISELECT_PREF = "stay-in-space.multiselect";
 const CTRL_PICKS_PREF = "stay-in-space.ctrl-click-picks";
 // A Sine setting: the hint on the bar when one tab is selected.
 const HINT_PREF = "stay-in-space.show-hint";

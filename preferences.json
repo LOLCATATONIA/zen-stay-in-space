@@ -1,14 +1,36 @@
 [
   {
     "type": "checkbox",
+    "property": "stay-in-space.multiselect",
+    "label": "Select several tabs without viewing them",
+    "defaultValue": true
+  },
+  {
+    "type": "checkbox",
     "property": "stay-in-space.ctrl-click-picks",
     "label": "Ctrl+click (Cmd+click on macOS) and Shift+click select tabs without the one you're viewing",
-    "defaultValue": true
+    "defaultValue": true,
+    "conditions": [
+      {
+        "if": {
+          "property": "stay-in-space.multiselect",
+          "value": true
+        }
+      }
+    ]
   },
   {
     "type": "checkbox",
     "property": "stay-in-space.show-hint",
     "label": "Show a hint when one tab is selected",
-    "defaultValue": true
+    "defaultValue": true,
+    "conditions": [
+      {
+        "if": {
+          "property": "stay-in-space.multiselect",
+          "value": true
+        }
+      }
+    ]
   }
 ]
