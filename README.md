@@ -24,7 +24,7 @@ Right-click a selected tab to act on all of them: move them to a space or a fold
 
 ![Ctrl+click and Shift+click select three tabs while Coral reef stays in view. Their right-click menu moves all three into the folder Reef reading.](images/to-folder.webp)
 
-**Esc**, **Clear** or a click on the empty space below the tabs ends the selection.
+**Esc** (when nothing else is using it), **Clear** on the selection bar, or a click on the empty space below the tabs ends the selection. In the Library, the first Esc clears the selection and the second closes the Library.
 
 ## In the Library
 
@@ -38,7 +38,7 @@ In **Settings → Sine Mods**, Stay in Space has three settings, all on by defau
 
 ![The three settings of Stay in Space in Sine, all on.](images/settings.png)
 
-- **Select several tabs without viewing them.** Turn it off to keep only the single-tab behaviour and Zen's own Ctrl+click.
+- **Select several tabs without viewing them.** Turn it off for Zen's own Ctrl+click and Shift+click. Moving tabs and folders still keeps you where you are.
 - **Ctrl+click and Shift+click select tabs without opening them.** Turn it off to start a selection from the right-click menu with **Select Tab** instead.
 - **Show a hint when one tab is selected.**
 
@@ -57,9 +57,9 @@ To turn it off, use its switch in the list of installed mods.
 
 Tested with Zen 1.25.1b and 1.26b, and Sine 2.3.4.
 
-Stay in Space hooks into Zen's own code. When it starts, it checks that everything it relies on is there. If a Zen update has changed that, it stays off and Zen behaves as usual. Check here for an update if it stops working.
+Stay in Space hooks into Zen's own code. When it starts, each part checks that what it relies on is there, and switches itself off if a Zen update has changed that, so Zen behaves as usual. The extras in the Library may simply stop working after a Zen update. Check here for an update if something stops working.
 
-This has also been proposed for Zen itself in [zen-browser/desktop#17135](https://github.com/zen-browser/desktop/pull/17135). If Zen ever includes it, the mod switches Zen's own option on instead.
+Staying in your space when moving tabs has also been proposed for Zen itself in [zen-browser/desktop#17135](https://github.com/zen-browser/desktop/pull/17135). If Zen ever includes it, the mod switches Zen's own option on for that, and keeps the rest.
 
 ## Made with AI
 

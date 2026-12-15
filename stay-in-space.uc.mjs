@@ -19,7 +19,7 @@
 const STATE = Symbol.for("zen-stay-in-space");
 const NATIVE_PREF = "zen.workspaces.stay-when-moving-background-tabs";
 // Tests check this to be sure they run the code they were written for.
-const BUILD = "2.0.0-picks.33";
+const BUILD = "2.0.0-picks.34";
 
 /**
  * Whether moving these tabs to another space should switch to it too: only
@@ -246,11 +246,14 @@ export function install(win) {
   try {
     const uninstall = installAll(win);
     delete win[PICKS_UNINSTALL];
+    delete win[COMMON_UNINSTALL];
     return uninstall;
   } catch (error) {
     // Don't leave half of the mod behind.
     win[STATE]?.uninstall?.();
     delete win[STATE];
+    win[COMMON_UNINSTALL]?.();
+    delete win[COMMON_UNINSTALL];
     win[PICKS_UNINSTALL]?.();
     delete win[PICKS_UNINSTALL];
     throw error;
@@ -306,12 +309,19 @@ function installAll(win) {
   win.addEventListener("mousedown", onPressClearStrayFocus, true);
   const uninstallRenames = installRenames(win);
   // Everything above goes on every path below.
+  let commonRemoved = false;
   const removeCommon = () => {
+    if (commonRemoved) {
+      return;
+    }
+    commonRemoved = true;
     uninstallRenames();
     win.removeEventListener("mousedown", onPressClearStrayFocus, true);
     win.Services.prefs.removeObserver(MULTISELECT_PREF, picksPrefObserver);
     stopPicks();
   };
+  // Until installing has finished: install() removes it all if a step fails.
+  win[COMMON_UNINSTALL] = removeCommon;
   const pickedTabs = () => uninstallPicks.pickedTabs?.() ?? [];
 
   // If Zen has this built in, turn it on for as long as the mod is enabled.
@@ -733,6 +743,7 @@ function installAll(win) {
 
 const PICKED = "stay-picked";
 const PICKS_UNINSTALL = Symbol.for("zen-stay-in-space-picks");
+const COMMON_UNINSTALL = Symbol.for("zen-stay-in-space-common");
 const MULTISELECT_PREF = "stay-in-space.multiselect";
 const CTRL_PICKS_PREF = "stay-in-space.ctrl-click-picks";
 // A Sine setting: the hint on the bar when one tab is selected.
