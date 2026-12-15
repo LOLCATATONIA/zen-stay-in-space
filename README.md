@@ -30,7 +30,7 @@ Right-click a selected tab to act on all of them: move them to a space or a fold
 
 In the Library's Spaces, select tabs from several spaces at once and move them anywhere, without leaving the space you're in. Folders move too: drag one onto another space, or right-click it and pick **Change Space**.
 
-![In the Library, Lisbon in Research and Cuisine of Portugal in Cooking are selected and moved to Travel. Closing the Library shows Coral reef, still in view.](images/library.webp)
+![In the Library, Lisbon in Research and Cuisine of Portugal in Cooking are selected and moved to Travel with Move to. Then Pancake in Research and Miso Soup in Travel are selected and dragged onto Cooking.](images/library.webp)
 
 ## Settings
 
