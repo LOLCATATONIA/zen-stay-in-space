@@ -2,6 +2,8 @@
 
 A [Sine](https://github.com/CosmoCreeper/Sine) mod for [Zen Browser](https://zen-browser.app).
 
+> **New in 2.0:** Ctrl+click and Shift+click now select tabs without opening them, and the right-click menu of a selected tab acts on all of them. To keep Zen's own Ctrl+click, turn it off in the [settings](#settings).
+
 ![Two tabs are Ctrl+clicked while Coral reef stays in view, then moved to the Cooking space from their right-click menu. Coral reef is still in view afterwards.](images/select-and-move.webp)
 
 When you move tabs or a folder to another space, Zen switches you to that space. That gets in the way when you're tidying up a messy space and sending tabs off one by one.
