@@ -2,22 +2,45 @@
 
 A [Sine](https://github.com/CosmoCreeper/Sine) mod for [Zen Browser](https://zen-browser.app).
 
-![The Move Tab menu open on a tab you aren't viewing, with the caption: Move tabs you aren't viewing to another space, and stay right where you are.](https://raw.githubusercontent.com/LOLCATATONIA/zen-stay-in-space/main/images/preview.png)
+![Two tabs are Ctrl+clicked while Coral reef stays in view, then moved to the Cooking space from their right-click menu. Coral reef is still in view afterwards.](images/select-and-move.webp)
 
-When you move tabs or a folder to another space from their right-click menu, Zen switches you to that space. That gets in the way when you're tidying up a messy space and sending tabs off one by one.
+When you move tabs or a folder to another space, Zen switches you to that space. That gets in the way when you're tidying up a messy space and sending tabs off one by one.
 
-With Stay in Space:
+With Stay in Space, moving tabs you aren't viewing keeps you where you are. Moving the tab you're viewing still takes you along, as before, and you land on that tab.
 
-- **Moving tabs you aren't viewing** keeps you where you are.
-- **Moving the tab you're viewing** still takes you along, as before.
+## Move one tab
 
-It covers the spaces under **Move Tab** in the tab menu and **Change Space** in the folder menu, including subfolders. A folder you move without switching goes to the top of the other space's pinned tabs.
+Right-click a tab or a folder, and pick a space under **Move Tab** or **Change Space**. A folder you move without switching goes to the top of the other space's pinned tabs.
 
-"The tab you're viewing" includes the tab an open Glance belongs to and both halves of a split view. Essentials stay in every space, so they don't count.
+"The tab you're viewing" includes the tab an open Glance belongs to and both halves of a split view. Essentials stay in every space, so they don't count. Dragging tabs onto space icons isn't changed.
 
-When you select several tabs, Zen always includes the one you're viewing, so moving them takes you along. You stay only if you're viewing an Essential.
+![The Move Tab menu open on a tab you aren't viewing.](images/preview.png)
 
-Dragging tabs onto space icons isn't changed.
+## Select several tabs
+
+**Ctrl+click** (Cmd+click on macOS) selects a tab without opening it, and **Shift+click** selects a range. The tab you're reading stays in view. A plain click still just opens a tab, and keeps the selection.
+
+Right-click a selected tab to act on all of them: move them to a space or a folder, split them, pin, unload, copy their links or close them. Dragging a selected tab moves all of them.
+
+![Ctrl+click and Shift+click select three tabs while Coral reef stays in view. Their right-click menu moves all three into the folder Reef reading.](images/to-folder.webp)
+
+**Esc**, **Clear** or a click on the empty space below the tabs ends the selection.
+
+## In the Library
+
+In the Library's Spaces, select tabs from several spaces at once and move them anywhere, without leaving the space you're in. Folders move too: drag one onto another space, or right-click it and pick **Change Space**.
+
+![In the Library, Lisbon in Research and Cuisine of Portugal in Cooking are selected and moved to Travel. Closing the Library shows Coral reef, still in view.](images/library.webp)
+
+## Settings
+
+In **Settings → Sine Mods**, Stay in Space has three settings, all on by default:
+
+![The three settings of Stay in Space in Sine, all on.](images/settings.png)
+
+- **Select several tabs without viewing them.** Turn it off to keep only the single-tab behaviour and Zen's own Ctrl+click.
+- **Ctrl+click and Shift+click select tabs without opening them.** Turn it off to start a selection from the right-click menu with **Select Tab** instead.
+- **Show a hint when one tab is selected.**
 
 ## Install
 
@@ -32,7 +55,7 @@ To turn it off, use its switch in the list of installed mods.
 
 ## Compatibility
 
-Tested with Zen 1.25.1b and Sine 2.3.4.
+Tested with Zen 1.25.1b and 1.26b, and Sine 2.3.4.
 
 Stay in Space hooks into Zen's own code. When it starts, it checks that everything it relies on is there. If a Zen update has changed that, it stays off and Zen behaves as usual. Check here for an update if it stops working.
 
