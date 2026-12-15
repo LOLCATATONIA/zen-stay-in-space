@@ -70,3 +70,9 @@ Stay in Space was made with AI: the code was written by AI, then reviewed and te
 ## License
 
 [MPL-2.0](LICENSE), like Zen, as part of the code comes from Zen.
+
+## Buy me a coffee?
+
+No ads, no tracking, no subscription. Just a guy, a mod, and a worrying amount of coffee. Donations go straight into coffee, which goes straight into bug fixes. It's basically an investment.
+
+[![Buy me a coffee with PayPal](https://img.shields.io/badge/Buy_me_a_coffee-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.me/AlexanderMangaard)
