@@ -57,7 +57,7 @@ To turn it off, use its switch in the list of installed mods.
 
 ## Compatibility
 
-Tested with Zen 1.25.1b and 1.26b, and Sine 2.3.4.
+Tested with Zen 1.25.1b, 1.26b and Twilight 1.28t, and Sine 2.3.4.
 
 Stay in Space hooks into Zen's own code. When it starts, each part checks that what it relies on is there, and switches itself off if a Zen update has changed that, so Zen behaves as usual. The extras in the Library may simply stop working after a Zen update. Check here for an update if something stops working.
 
